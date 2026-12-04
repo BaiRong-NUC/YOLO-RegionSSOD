@@ -10,6 +10,7 @@ from ultralytics.nn.tasks import DetectionModel
 from experiments.p3_detail.model import install_branch
 from experiments.p3_detail.context import ContextConcat, DenseSpatialGrid, NeighborScores, PhaseStem, apply_context
 from experiments.p3_detail.operating_point import counts, threshold_at_budget
+from experiments.p3_detail.quality_head import ContextQualityDetect, QualityAdapter
 from experiments.window_shift.evaluate import match_objects
 
 
@@ -87,3 +88,17 @@ def test_score_trace_keeps_matches_and_fp_budget_ties():
     assert events == [(.6, 7), (.4, None), (.4, None)]
     scores = {'fp': np.array([.4, .4]), 'lt8': np.array([.6])}
     assert counts(scores, threshold_at_budget(scores, 1)) == {'fp': 0, 'lt8': 1}
+
+
+@pytest.mark.parametrize('spatial', [False, True])
+def test_quality_adapter_zero_restores_decoded_boxes_and_scores(spatial):
+    model = DetectionModel('yolo11s.yaml', nc=10, verbose=False).eval()
+    image = torch.rand(2, 3, 96, 128)
+    with torch.no_grad():
+        expected = model(image)[0]
+        head = model.model[-1]
+        head.__class__ = ContextQualityDetect
+        head.spatial = spatial
+        head.adapter = QualityAdapter(10)
+        # 非方形、多图和三个步长的锚点必须与原解码顺序一致。
+        torch.testing.assert_close(model(image)[0], expected, rtol=0, atol=0)
