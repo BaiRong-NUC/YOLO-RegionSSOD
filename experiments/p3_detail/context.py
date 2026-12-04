@@ -6,6 +6,7 @@ from torch.nn import functional as F
 
 from experiments.p3_detail.view_attention import ViewDetector
 from experiments.p3_detail.content_grid import ContentGridDetector
+from experiments.p3_detail.scale_budget import ScaleBudgetDetector
 
 
 class ContextConcat(nn.Module):
@@ -158,7 +159,8 @@ SCORE_CONTEXT = {'score_uniform': 'uniform', 'score_global': 'global', 'score_ri
 VIEWS = ('view_concat', 'view_mean', 'view_weighted')
 CONTENT_GRID = {'grid_input': (-1, 0), 'grid_stem': (0, 0), 'grid_p2': (2, 0),
                 'attn_input': (-1, .5), 'attn_stem': (0, .5)}
-CONTEXT = ('original', 'input960', 'grid_native', *CONTRAST, *NATIVE, *DENSE, *SCORE_CONTEXT, *VIEWS, *CONTENT_GRID)
+CONTEXT = ('original', 'input960', 'grid_native', 'mixed_input', 'mixed_native',
+           *CONTRAST, *NATIVE, *DENSE, *SCORE_CONTEXT, *VIEWS, *CONTENT_GRID)
 
 
 def apply_context(model, arm):
@@ -174,6 +176,10 @@ def apply_context(model, arm):
     if arm in CONTENT_GRID:
         model.__class__ = ContentGridDetector
         model.grid_stage, model.grid_strength = CONTENT_GRID[arm]
+        return
+    if arm in ('mixed_input', 'mixed_native'):
+        model.__class__ = ScaleBudgetDetector
+        model.native_grid = arm == 'mixed_native'
         return
     if arm in SCORE_CONTEXT:
         classifier = layers[-1].cv3[0]

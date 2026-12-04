@@ -129,3 +129,14 @@ def test_uniform_attention_maps_outside_boxes_to_original_canvas():
     expected = boxes * torch.tensor([.8, .75, .8, .75]).view(1, 4, 1)
     expected[:, 1] += 14
     torch.testing.assert_close(restore_boxes(boxes, maps, 2, (0, 14)), expected)
+
+
+def test_mixed_grid_head_coordinates_cover_both_strides():
+    model = DetectionModel('yolo11s.yaml', nc=10, verbose=False).eval()
+    apply_context(model, 'mixed_native')
+    with torch.no_grad():
+        pred, raw = model(torch.zeros(1, 3, 480, 896))
+    shapes = [f.shape[-2:] for f in raw['feats']]
+    assert shapes[0] == (60, 112)
+    assert shapes[1][0] * 2 < shapes[0][0] and shapes[1][1] * 2 < shapes[0][1]
+    assert pred.shape == (1, 14, sum(h*w for h, w in shapes)) and torch.isfinite(pred).all()

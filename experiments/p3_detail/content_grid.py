@@ -20,8 +20,9 @@ def grid_size(height, width, budget):
 
 
 def input_size(arm, image):
-    if arm == 'grid_native':
-        return tuple(32 * n for n in grid_size(*image.shape[:2], 400))
+    if arm in ('grid_native', 'mixed_native'):
+        budget = 520 if arm == 'mixed_native' else 400
+        return tuple(32 * n for n in grid_size(*image.shape[:2], budget))
     return 960 if arm == 'input960' else 640
 
 
