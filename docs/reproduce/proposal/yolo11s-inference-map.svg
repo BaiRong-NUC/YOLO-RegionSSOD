@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1190" viewBox="0 0 1400 1190" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">YOLO11s 推理框架与三处实验改动</title>
+  <desc id="desc">整图经过第 0 至 23 层。检测头的 P3 响应生成候选窗口，单视图 NMS 生成整图粗框。①保护性平移和②单窗预算分配分别替换裁片入口的窗口决策；③选择性保留整图框替换跨视图合并规则。三个实验分别与基线比较。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 9 4.5 0 9Z" fill="#405976"/></marker>
+    <style>
+      text{font-family:'Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#172f49}
+      .title{font-size:40px;font-weight:700}.section{font-size:20px;font-weight:700;fill:#385571}.name{font-size:25px;font-weight:700}.body{font-size:20px}.note{font-size:18px;fill:#405976}
+      .normal{fill:#edf4fa;stroke:#8ea9be;stroke-width:2}.stage{fill:#fff;stroke:#849bac;stroke-width:2}.method{fill:#fff0cb;stroke:#ae710c;stroke-width:2}.accent{fill:#794700;font-size:23px;font-weight:700}
+      .wire,.lead{fill:none;stroke:#405976;stroke-width:2.5;stroke-linejoin:round}.wire{marker-end:url(#arrow)}.lead{stroke:#ae710c;stroke-dasharray:6 5}
+    </style>
+  </defs>
+  <rect width="1400" height="1190" fill="#fafcfe"/>
+  <text class="title" x="54" y="69">三个改动在 YOLO11s 推理框架的什么位置？</text>
+  <text class="note" x="56" y="111">实线表示数据流，金色框标出独立实验。层号从 0 起，按两份实际检测权重核对。</text>
+
+  <!-- 第一遍前向：三个尺度在第 23 层汇合，P3 分类响应从检测头输出读取。 -->
+  <rect x="52" y="142" width="1296" height="177" rx="16" fill="#e2edf5"/>
+  <text class="section" x="73" y="181">整图前向　·　YOLO11s</text>
+  <g class="normal">
+    <rect x="76" y="200" width="213" height="91" rx="9"/><rect x="333" y="200" width="249" height="91" rx="9"/>
+    <rect x="626" y="200" width="367" height="91" rx="9"/><rect x="1037" y="200" width="285" height="91" rx="9"/>
+  </g>
+  <g class="wire"><path d="M289 245H328"/><path d="M582 245H621"/><path d="M993 245H1032"/></g>
+  <g class="name"><text x="96" y="240">整图输入</text><text x="353" y="240">Backbone</text><text x="646" y="240">Neck　多尺度融合</text><text x="1057" y="240">Detect　检测头</text></g>
+  <g class="note"><text x="96" y="270">补边至 640 × 640</text><text x="353" y="270">第 0–10 层</text><text x="646" y="270">第 11–22 层 · 输出层 16 / 19 / 22</text><text x="1057" y="270">第 23 层 · P3 / P4 / P5</text></g>
+
+  <path class="wire" d="M1178 291V343H313V378"/><path class="wire" d="M1178 343V378"/>
+  <circle cx="1178" cy="343" r="4.5" fill="#405976"/>
+  <rect class="normal" x="76" y="383" width="474" height="100" rx="10"/>
+  <text class="name" x="99" y="423">P3 分类热图　·　NMS 前</text>
+  <text class="body" x="99" y="456">步长 8，逐格取最高类别分数并去补边</text>
+  <path class="wire" d="M550 433H595"/>
+  <rect class="normal" x="600" y="383" width="301" height="100" rx="10"/>
+  <text class="name" x="622" y="423">YOLC 候选窗口</text><text class="body" x="622" y="456">按热图生成，至多两个</text>
+  <rect class="normal" x="1000" y="383" width="322" height="100" rx="10"/>
+  <text class="name" x="1021" y="423">整图粗框　·　NMS 后</text><text class="body" x="1021" y="456">原图坐标、类别、置信度</text>
+
+  <!-- 候选窗、热图及粗框在裁片入口可用；粗框另走右侧直达最终合并。 -->
+  <g class="wire"><path d="M313 483V532"/><path d="M750 483V532"/><path d="M1160 483V508H1006V532"/></g>
+  <rect class="stage" x="76" y="537" width="1025" height="205" rx="12"/>
+  <text class="section" x="97" y="574">裁片入口　·　基线采用原位窗口，① 和 ② 分别在此处做对照</text>
+  <g class="method"><rect x="98" y="598" width="470" height="119" rx="9"/><rect x="590" y="598" width="487" height="119" rx="9"/></g>
+  <text class="accent" x="118" y="634">①　保护性窗口平移</text><text class="body" x="118" y="668">保留已覆盖的小框，扣除移出的热图响应</text><text class="note" x="118" y="696">输出　数量和宽高匹配的窗口坐标</text>
+  <text class="accent" x="610" y="634">②　单窗预算分配</text><text class="body" x="610" y="668">按弱响应小框密度给原位候选窗排序</text><text class="note" x="610" y="696">输出　至多一个入选窗口</text>
+  <path class="wire" d="M333 742V779"/>
+  <rect class="normal" x="76" y="784" width="517" height="99" rx="10"/>
+  <text class="name" x="98" y="823">从原图裁片，复用同一 YOLO11s</text><text class="body" x="98" y="856">640 × 640 输入 → 局部检测 → 单视图 NMS</text>
+  <path class="wire" d="M593 833H641"/>
+  <rect class="normal" x="646" y="784" width="455" height="99" rx="10"/>
+  <text class="name" x="667" y="823">局部框还原到原图</text><text class="body" x="667" y="856">加上入选窗口左上角的坐标偏移</text>
+  <path class="wire" d="M875 883V940"/>
+  <path class="wire" d="M1160 508H1274V974H1106"/><circle cx="1160" cy="508" r="4.5" fill="#405976"/>
+  <text class="note" x="1171" y="802">整图粗框</text>
+
+  <!-- 第三组仅替换既有融合决策，沿用原位视图。 -->
+  <rect class="method" x="76" y="931" width="477" height="111" rx="9"/>
+  <text class="accent" x="98" y="970">③　选择性保留整图小框</text>
+  <text class="body" x="98" y="1008">局部缺少可信同类匹配时，保留整图小框</text>
+  <path class="lead" d="M553 986H644"/>
+  <rect class="stage" x="646" y="945" width="455" height="96" rx="10"/>
+  <text class="name" x="667" y="983">跨视图框合并</text><text class="body" x="667" y="1016">基线用局部框替换窗内整图框</text>
+  <path class="wire" d="M875 1041V1081"/>
+  <rect x="646" y="1086" width="455" height="62" rx="10" fill="#214561"/>
+  <text x="873" y="1125" text-anchor="middle" style="fill:white;font-size:23px;font-weight:700">输出整张图的十类水平框</text>
+</svg>
