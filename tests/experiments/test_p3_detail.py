@@ -7,6 +7,7 @@ import torch
 from ultralytics.nn.tasks import DetectionModel
 
 from experiments.p3_detail.model import install_branch
+from experiments.p3_detail.context import ContextConcat, DenseSpatialGrid, apply_context
 
 
 @pytest.mark.parametrize('arm', ['B', 'C', 'D'])
@@ -33,3 +34,20 @@ def test_zero_scale_and_gradient(arm):
     assert layer.project[0].conv.weight.grad.abs().sum() > 0
     if arm == 'C':
         assert layer.attention.height.weight.grad.abs().sum() > 0
+
+
+def test_spatial_context_and_decode_geometry():
+    # 方形与非方形的常量特征经过空间加权后仍为常量，包含图像边缘。
+    data = torch.ones(1, 3, 8, 12)
+    assert torch.equal(ContextConcat(0.5, 'fine')([data, data]), torch.cat((data, data), dim=1))
+    gate = DenseSpatialGrid(torch.nn.Identity(), 'edge')
+    torch.testing.assert_close(gate(data), torch.ones(1, 3, 12, 18))
+    model = DetectionModel('yolo11s.yaml', nc=10, verbose=False).eval()
+    apply_context(model, 'stem_edge')
+    with torch.no_grad():
+        decoded = model(torch.zeros(1, 3, 128, 192))[0]
+    head = model.model[-1]
+    assert decoded.shape[-1] == sum(h*w for h, w in [(24, 36), (12, 18), (6, 9)])
+    torch.testing.assert_close(head.stride * 1.5, torch.tensor([8., 16., 32.]))
+    # 原图边界仍对应 128×192；网络外的 letterbox 对齐单位保持原值。
+    assert model.stride.max() == 32 and abs(float(head.stride[0]) * 36 - 192) < 1e-4

@@ -12,6 +12,7 @@ import torch
 from ultralytics import YOLO, __version__
 
 from experiments.window_shift.evaluate import match_objects
+from experiments.p3_detail.context import CONTEXT, apply_context
 from scripts.reproduce.sahi.evaluate_visdrone import ROOT, evaluate, read_validation
 
 
@@ -41,9 +42,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--split', choices=['val', 'test'], default='val')
     parser.add_argument('--weights', nargs='+', type=Path, help='同一起点的 A B C，依序传入')
+    parser.add_argument('--context', nargs='+', choices=CONTEXT, help='同一冻结起点的各上下文规则，原版放在第一列')
+    parser.add_argument('--limit', type=int, help='按文件名排序的前 N 图，仅作开发筛选')
     args = parser.parse_args()
     weights = args.weights or [start_weight(0), start_weight(1)]
-    images, gt = read_validation(ROOT / 'data/visdrone', None, args.split, rgb=False)
+    if args.context and (len(weights) != 1 or args.context[0] != 'original'):
+        parser.error('--context 需要一份权重，并以 original 为第一组')
+    if args.limit is not None and args.limit < 1:
+        parser.error('--limit 必须为正数')
+    arms = args.context or ['original'] * len(weights)
+    if args.context:
+        weights = weights * len(arms)
+    images, gt = read_validation(ROOT / 'data/visdrone', args.limit, args.split, rgb=False)
     output = Path(__file__).with_name('outputs') / f'{args.split}-{uuid4().hex[:10]}'
     output.mkdir(parents=True)
     print(output, flush=True)
@@ -53,8 +63,10 @@ def main():
     previous = None
     for index, weight in enumerate(weights):
         model = YOLO(str(weight))
+        apply_context(model.model, arms[index])
+        size = 960 if arms[index] == 'input960' else 640
         def predict(image):
-            return model.predict(image, imgsz=640, rect=False, conf=0.001, iou=0.7,
+            return model.predict(image, imgsz=size, rect=False, conf=0.001, iou=0.7,
                                  max_det=500, verbose=False, device=0)[0].boxes.data.cpu().numpy()
 
         for image in images[:5]:
@@ -80,7 +92,7 @@ def main():
                 print(json.dumps(row), file=trace)
         with weight.open('rb') as f:
             digest = hashlib.file_digest(f, 'sha256').hexdigest()
-        result = dict(weight=str(weight), sha256=digest, **evaluate(gt, detections), fp=sum(r['fp'] for r in rows),
+        result = dict(weight=str(weight), context=arms[index], sha256=digest, **evaluate(gt, detections), fp=sum(r['fp'] for r in rows),
                       mean_ms=float(np.mean([r['ms'] for r in rows])), p95_ms=float(np.percentile([r['ms'] for r in rows], 95)))
         for group in ('lt8', 'ge8'):
             total = sum(r['n_' + group] for r in rows)
