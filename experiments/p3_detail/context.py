@@ -20,6 +20,21 @@ class ContextConcat(nn.Module):
         return torch.cat((coarse, enhanced) if self.source == 'fine' else (enhanced, fine), dim=1)
 
 
+def resample_context(x, scale, mode):
+    if mode == 'nearest':
+        return F.interpolate(x, scale_factor=scale, mode='nearest-exact')
+    if mode == 'bicubic':
+        return F.interpolate(x, scale_factor=scale, mode='bicubic', align_corners=False).clamp(0, 1)
+    mixed = F.interpolate(x, scale_factor=scale, mode='bilinear', align_corners=False)
+    if mode == 'bilinear':
+        return mixed
+    nearest = F.interpolate(x, size=mixed.shape[-2:], mode='nearest-exact')
+    # 邻域插值与最近点的相对差异越大，保留最近点响应的权重越高。
+    difference = (nearest - mixed).abs().mean(dim=1, keepdim=True)
+    gate = difference / (nearest.abs().mean(dim=1, keepdim=True) + difference + 1e-6)
+    return mixed + gate * (nearest - mixed)
+
+
 class DenseSpatialGrid(nn.Module):
     def __init__(self, downsample, mode):
         super().__init__()
@@ -28,42 +43,107 @@ class DenseSpatialGrid(nn.Module):
 
     def forward(self, x):
         # 输入图像不变，从指定浅层开始让后续网络使用更密的网格。
-        if self.mode == 'nearest':
-            return self.downsample(F.interpolate(x, scale_factor=1.5, mode='nearest-exact'))
-        dense = F.interpolate(x, scale_factor=1.5, mode='bilinear', align_corners=False)
-        if self.mode == 'edge':
-            closest = F.interpolate(x, size=dense.shape[-2:], mode='nearest-exact')
-            difference = (closest - dense).abs().mean(dim=1, keepdim=True)
-            magnitude = closest.abs().mean(dim=1, keepdim=True)
-            gate = difference / (magnitude + difference + 1e-6)
-            dense = dense + gate * (closest - dense)
-        return self.downsample(dense)
+        return self.downsample(resample_context(x, 1.5, self.mode))
 
 
-CONTEXT = {'original': None, 'fine025': ('fine', 0.25), 'fine050': ('fine', 0.50),
-           'coarse025': ('coarse', 0.25), 'dense': None, 'dense_edge': None, 'dense_nearest': None,
-           'stem_dense': None, 'stem_edge': None, 'stem_nearest': None, 'input960': None}
+class StemContext(nn.Module):
+    def __init__(self, downsample, strength):
+        super().__init__()
+        self.downsample = downsample
+        self.strength = strength
+
+    def forward(self, x):
+        # 原分辨率对照，按同一位置周围的平均特征估计纹理强弱。
+        mean = F.avg_pool2d(x, 3, stride=1, padding=1, count_include_pad=False)
+        residual = x - mean
+        difference = residual.abs().mean(dim=1, keepdim=True)
+        gate = difference / (mean.abs().mean(dim=1, keepdim=True) + difference + 1e-6)
+        return self.downsample(x + self.strength * gate * residual)
+
+
+class PhaseStem(nn.Module):
+    def __init__(self, stem, strength):
+        super().__init__()
+        self.stem = stem
+        self.stem.conv.stride = (1, 1)
+        self.strength = strength
+
+    def forward(self, x):
+        # 原卷积只取偶数中心，相邻相位共享同一套权重；池化窗口对称以对齐框坐标。
+        responses = self.stem(x)
+        center = responses[..., ::2, ::2]
+        peak = F.max_pool2d(responses, 3, stride=2, padding=1)
+        return center + self.strength * (peak - center)
+
+
+class PhaseDenseStem(nn.Module):
+    def __init__(self, stem, mode):
+        super().__init__()
+        self.stem = stem
+        self.stem.conv.stride = (1, 1)
+        self.mode = mode
+
+    def forward(self, x):
+        # 在丢弃相邻相位前做共享卷积，再把真实相邻响应汇到 3/4 尺寸的特征网格。
+        return resample_context(self.stem(x), 0.75, self.mode)
+
+
+class MixedStem(nn.Module):
+    def __init__(self, stem, rule):
+        super().__init__()
+        self.stem = stem
+        self.rule = rule
+
+    def forward(self, x):
+        # 同一卷积核在插值图与原生网格各算第一层，后续层只走一次。
+        smooth = self.stem(F.interpolate(x, scale_factor=1.5, mode='bilinear', align_corners=False))
+        conv = self.stem.conv
+        native = F.conv2d(x, conv.weight, conv.bias, 1, conv.padding, conv.dilation, conv.groups)
+        if hasattr(self.stem, 'bn'):
+            native = self.stem.bn(native)
+        detail = resample_context(self.stem.act(native), 0.75, 'bilinear')
+        residual = detail - smooth
+        if self.rule in ('adaptive', 'contrast'):
+            difference = residual.abs().mean(dim=1, keepdim=True)
+            weight = difference / (smooth.abs().mean(dim=1, keepdim=True) + difference + 1e-6)
+            if self.rule == 'contrast':
+                weight = -weight
+        else:
+            weight = self.rule
+        return smooth + weight * residual
+
+
+CONTRAST = {'fine025': ('fine', 0.25), 'fine050': ('fine', 0.50), 'coarse025': ('coarse', 0.25)}
+NATIVE = {'native_sharp': (1, StemContext, 0.5), 'native_soft': (1, StemContext, -0.5),
+          'phase025': (0, PhaseStem, 0.25), 'phase050': (0, PhaseStem, 0.5)}
+DENSE = {'upsample640': (0, DenseSpatialGrid, 'bilinear'),
+         'bicubic640': (0, DenseSpatialGrid, 'bicubic'), 'mix_contrast': (0, MixedStem, 'contrast'),
+         'mix_neg025': (0, MixedStem, -0.25),
+         'mix025': (0, MixedStem, 0.25), 'mix050': (0, MixedStem, 0.5), 'mixgate': (0, MixedStem, 'adaptive'),
+         'dense': (3, DenseSpatialGrid, 'bilinear'), 'dense_edge': (3, DenseSpatialGrid, 'edge'),
+         'dense_nearest': (3, DenseSpatialGrid, 'nearest'), 'stem_dense': (1, DenseSpatialGrid, 'bilinear'),
+         'stem_edge': (1, DenseSpatialGrid, 'edge'), 'stem_nearest': (1, DenseSpatialGrid, 'nearest'),
+         'phase_dense': (0, PhaseDenseStem, 'bilinear'), 'phase_edge': (0, PhaseDenseStem, 'edge')}
+CONTEXT = ('original', 'input960', *CONTRAST, *NATIVE, *DENSE)
 
 
 def apply_context(model, arm):
     if arm in ('original', 'input960'):
         return
-    layer = model.model[15]
-    if len(model.model) != 24 or layer.f != [-1, 4] or type(layer).__name__ != 'Concat':
+    layers = model.model
+    if len(layers) != 24 or layers[15].f != [-1, 4] or type(layers[15]).__name__ != 'Concat':
         raise ValueError('上下文实验需要原 YOLO11s 第 15 层拼接')
-    if CONTEXT[arm] is None:
-        index = 1 if arm.startswith('stem') else 3
-        conv = model.model[index]
-        mode = 'edge' if arm.endswith('edge') else 'nearest' if arm.endswith('nearest') else 'bilinear'
-        replacement = DenseSpatialGrid(conv, mode)
-        replacement.i, replacement.f, replacement.type = conv.i, conv.f, 'DenseSpatialGrid'
-        model.model[index] = replacement
-        head = model.model[23]
+    if arm in CONTRAST:
+        index = 15
+        source, strength = CONTRAST[arm]
+        replacement = ContextConcat(strength, source)
+    else:
+        index, wrapper, option = (DENSE if arm in DENSE else NATIVE)[arm]
+        replacement = wrapper(layers[index], option)
+    replacement.i, replacement.f, replacement.type = index, layers[index].f, type(replacement).__name__
+    layers[index] = replacement
+    if arm in DENSE:
+        head = layers[23]
         # 输入坐标系仍为 640；仅预测网格变密。清除原权重可能缓存的锚点。
         head.stride = head.stride / 1.5
         head.shape = None
-        return
-    source, strength = CONTEXT[arm]
-    replacement = ContextConcat(strength, source)
-    replacement.i, replacement.f, replacement.type = layer.i, layer.f, 'ContextConcat'
-    model.model[15] = replacement

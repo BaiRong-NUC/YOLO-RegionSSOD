@@ -57,7 +57,8 @@ def main():
     output = Path(__file__).with_name('outputs') / f'{args.split}-{uuid4().hex[:10]}'
     output.mkdir(parents=True)
     print(output, flush=True)
-    report = dict(split=args.split, images=len(images), ultralytics=__version__, torch=torch.__version__,
+    report = dict(split=args.split, images=len(images), coco_backend=type(gt).__module__,
+                  ultralytics=__version__, torch=torch.__version__,
                   gpu=torch.cuda.get_device_name(), runs=[])
     reference = None
     previous = None
