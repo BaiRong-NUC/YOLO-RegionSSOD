@@ -42,7 +42,7 @@ def paired(rows, reference, group):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--split', choices=['val', 'test'], default='val')
+    parser.add_argument('--split', choices=['val', 'test', 'video'], default='val')
     parser.add_argument('--weights', nargs='+', type=Path, help='同一起点的 A B C，依序传入')
     parser.add_argument('--context', nargs='+', choices=CONTEXT, help='同一冻结起点的各上下文规则，原版放在第一列')
     parser.add_argument('--limit', type=int, help='按文件名排序的前 N 图，仅作开发筛选')
@@ -56,7 +56,11 @@ def main():
     arms = args.context or ['original'] * len(weights)
     if args.context:
         weights = weights * len(arms)
-    images, gt = read_validation(ROOT / 'data/visdrone', args.limit, args.split, rgb=False)
+    if args.split == 'video':
+        from experiments.p3_detail.video_review import read_review
+        images, gt = read_review(args.limit)
+    else:
+        images, gt = read_validation(ROOT / 'data/visdrone', args.limit, args.split, rgb=False)
     output = Path(__file__).with_name('outputs') / f'{args.split}-{uuid4().hex[:10]}'
     output.mkdir(parents=True)
     print(output, flush=True)

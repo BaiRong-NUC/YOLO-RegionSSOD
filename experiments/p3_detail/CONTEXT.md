@@ -96,3 +96,17 @@ test-dev 上，加权比原版净少漏 398 / 346 个，`AP_small` 提高 0.261 
 在原 YOLO11s 640 输入挂钩统计各卷积，原版共 10.658 GMAC。其中 43.10% 位于第 0–4、16 层和检测头的 P3 分支。将这些层的网格面积上限由 400 个 32×32 块增至 520，其他层上限降至 280。在第 5 和第 17 层之前把 P3 缩回粗网格，第 14 层把深层上下文送回细网格，Detect 将各层解码框换算到同一画布。新增插值、坐标转换、池化和注意力矩阵运算另由实测延迟体现。
 
 冻结这套分配，分别从既有 640 张量和原照片构造输入。对应强对照为同一信息源下的均匀矩形网格。两起点 val 都提高极小目标检出数和 `AP_small` 的方案进入 test-dev，保留总体 AP、误检和实际预算来说明取舍。模型结构、分配参数和对照在获得该候选的 test-dev 结果前固定。
+
+在已有 640 张量上，均匀矩形的 val `AP_small` 为 10.551 / 10.660，细 P3 与粗 P4/P5 组合为 9.764 / 10.159。从原照片构造输入时，对应结果为 11.474 / 11.545 和 10.812 / 10.676。两种信息源上的分配均增加了固定阈值检出数及误检，均未通过强对照的 AP 门槛。
+
+## 未用于开发的视频源复核
+
+在 DET 完整验证和 test-dev 对照完成后，冻结原版、原照片矩形、已有 640 张量均匀矩形及纹理加权、第一层均匀矩形及纹理加权。另取 VisDrone2019-VID val 和 test-dev 的有标注视频。按 `uav` 后七位编号排除 DET train、val、test-dev 已有的全部视频源，剩 7 段，各取首尾在内的 24 个等距帧，共 168 张。直接使用两个 DET 权重，不在 VID 上训练、选参或选择阈值。它是同一基准家族的新视频源抽查，序列内帧相关，分组统计按视频报告。VID 标注转成 DET 的逐帧十类协议，无效框转为忽略区，沿用 DET 截断和匹配规则。数据版本为 `b3043432df7672418382feb1ccfb29a9573a0110`。采样清单保存每帧的来源与图像、转写标注 SHA-256。[数据镜像](https://huggingface.co/datasets/huseyincavus/visdrone2019-vid/tree/b3043432df7672418382feb1ccfb29a9573a0110)
+
+```powershell
+python -m experiments.p3_detail.video_review
+foreach ($s in 0, 1) {
+    $w = "cache/2026-11-24-RegionSSOD/worktree/runs/partial10_b2_formal100_s$s/weights/best.pt"
+    python -m experiments.p3_detail.evaluate --weights $w --split video --score-trace --context original grid_native grid_input attn_input grid_stem attn_stem
+}
+```
