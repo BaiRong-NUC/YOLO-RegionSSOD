@@ -2,6 +2,8 @@
 
 [课题中期报告：固定裁片预算下的航拍小目标检测](docs/paper/中期报告.md) 汇总保护性窗口平移、跨视图融合和单窗预算分配的配对实验。
 
+[第四个候选改进：P2 → P3 浅层细节融合](experiments/p3_detail/) 记录整图尺度分组基线、直接融合与坐标注意力的两起点先导实验，并提供正式配对训练入口。
+
 **当前进度：第一步，六篇近年工作中有四篇的推理改动提高了本机小目标 AP。** 在 VisDrone 十类水平框 val 上，[SCAHI](docs/reproduce/scahi/)、[DAASD](docs/reproduce/daasd/)、[ASAHI](docs/reproduce/asahi/)、[YOLC](docs/reproduce/yolc/) 分别优于各自的本机配对基线，方向在两份 YOLO11s 权重上一致。这不等于四种方法都提高整图速度，或作者模型已独立重训成功。旧的 10% 标注面积不再是约束；早期 SAHI/SNIP/Soft-NMS 及[单车诊断](analyzes/reproduce/one-car/)不计入本轮篇数。
 
 [BUTR](docs/reproduce/butr/) 在 test-dev 上相对固定 500 查询，两份作者权重分别少用 19.21% / 15.92% 的查询，小目标 AP 各低 0.039 点，未缩短整图耗时。各篇同机基线与方法的对照见[本轮总览](docs/reproduce/README.md)。
