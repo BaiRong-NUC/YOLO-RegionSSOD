@@ -13,6 +13,7 @@ from ultralytics import __version__
 
 from experiments.window_shift.evaluate import match_objects
 from experiments.p3_detail.scene_bn import read_model
+from experiments.p3_detail.content_grid import input_size
 from experiments.p3_detail.context import CONTEXT, apply_context
 from scripts.reproduce.sahi.evaluate_visdrone import ROOT, evaluate, read_validation
 
@@ -68,8 +69,8 @@ def main():
         model = read_model(weight)
         if arms[index] != 'original':
             apply_context(model.model, arms[index])
-        size = 960 if arms[index] == 'input960' else 640
         def predict(image):
+            size = input_size(arms[index], image)
             return model.predict(image, imgsz=size, rect=False, conf=0.001, iou=0.7,
                                  max_det=500, verbose=False, device=0)[0].boxes.data.cpu().numpy()
 

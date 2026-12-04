@@ -12,6 +12,8 @@ from experiments.p3_detail.context import ContextConcat, DenseSpatialGrid, Neigh
 from experiments.p3_detail.operating_point import counts, threshold_at_budget
 from experiments.p3_detail.quality_head import ContextQualityDetect, QualityAdapter
 from experiments.p3_detail.view_attention import align_mirror
+from experiments.p3_detail.content_grid import content_bounds, grid_size
+from experiments.p3_detail.spatial_sampling import attention_sample, restore_boxes
 from experiments.window_shift.evaluate import match_objects
 
 
@@ -111,3 +113,19 @@ def test_mirror_reverses_each_grid_and_restores_box_centers():
     aligned = align_mirror(prediction, levels, 32)
     assert aligned[0, 0, 0] == 29 and aligned[0, 4, 12] == 13
     torch.testing.assert_close(align_mirror(aligned, levels, 32), prediction)
+
+
+def test_content_bounds_tolerates_gpu_rounding_and_caps_grid_area():
+    image = torch.full((1, 3, 640, 640), 114/255 + 3e-8)
+    image[..., 140:500, :] = 113/255
+    assert content_bounds(image) == [140, 0, 500, 640]
+    h, w = grid_size(360, 640, 400)
+    assert h*w <= 400 and h*32 > 360 and w*32 > 640
+
+
+def test_uniform_attention_maps_outside_boxes_to_original_canvas():
+    _, maps = attention_sample(torch.ones(1, 3, 18, 32), 24, 40, .5)
+    boxes = torch.tensor([[[1., 54.], [0., 12.], [16., 4.], [8., 2.]]])
+    expected = boxes * torch.tensor([.8, .75, .8, .75]).view(1, 4, 1)
+    expected[:, 1] += 14
+    torch.testing.assert_close(restore_boxes(boxes, maps, 2, (0, 14)), expected)

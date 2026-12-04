@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from experiments.p3_detail.scene_bn import read_model
+from experiments.p3_detail.content_grid import input_size
 from experiments.p3_detail.context import CONTEXT, apply_context
 from experiments.p3_detail.evaluate import ROOT, read_validation
 
@@ -26,10 +27,11 @@ def main():
         model = read_model(path)
         if arm != 'original':
             apply_context(model.model, arm)
-        models.append((model, 960 if arm == 'input960' else 640))
+        models.append((model, arm))
 
     def predict(index, image):
-        model, size = models[index]
+        model, arm = models[index]
+        size = input_size(arm, image)
         return model.predict(image, imgsz=size, rect=False, conf=0.001, iou=0.7,
                              max_det=500, verbose=False, device=0)[0].boxes.data.cpu().numpy()
 

@@ -5,6 +5,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from experiments.p3_detail.view_attention import ViewDetector
+from experiments.p3_detail.content_grid import ContentGridDetector
 
 
 class ContextConcat(nn.Module):
@@ -155,11 +156,13 @@ DENSE = {'upsample640': (0, DenseSpatialGrid, 'bilinear'),
 SCORE_CONTEXT = {'score_uniform': 'uniform', 'score_global': 'global', 'score_ring': 'ring',
                  'score_compete': 'competition'}
 VIEWS = ('view_concat', 'view_mean', 'view_weighted')
-CONTEXT = ('original', 'input960', *CONTRAST, *NATIVE, *DENSE, *SCORE_CONTEXT, *VIEWS)
+CONTENT_GRID = {'grid_input': (-1, 0), 'grid_stem': (0, 0), 'grid_p2': (2, 0),
+                'attn_input': (-1, .5), 'attn_stem': (0, .5)}
+CONTEXT = ('original', 'input960', 'grid_native', *CONTRAST, *NATIVE, *DENSE, *SCORE_CONTEXT, *VIEWS, *CONTENT_GRID)
 
 
 def apply_context(model, arm):
-    if arm in ('original', 'input960'):
+    if arm in ('original', 'input960', 'grid_native'):
         return
     layers = model.model
     if len(layers) != 24 or layers[15].f != [-1, 4] or type(layers[15]).__name__ != 'Concat':
@@ -167,6 +170,10 @@ def apply_context(model, arm):
     if arm in VIEWS:
         model.__class__ = ViewDetector
         model.view_rule = arm
+        return
+    if arm in CONTENT_GRID:
+        model.__class__ = ContentGridDetector
+        model.grid_stage, model.grid_strength = CONTENT_GRID[arm]
         return
     if arm in SCORE_CONTEXT:
         classifier = layers[-1].cv3[0]
