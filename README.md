@@ -2,7 +2,7 @@
 
 YOLO11s 内部第 23 层 Detect 新增步长 4 分支，融合 Backbone 第 2 层的 P2 细节和 Neck 第 16 层的 P3 特征。两份起点在 DET val、test-dev 的小目标 AP、总体 AP 和极小目标召回均提高。在 val 校准误检后固定阈值到 test-dev，多检出 524 / 430 个极小目标，少报 144 / 135 个框。额外 VID 视频源上的小目标 AP 一降一升。[检测头实验与对照](experiments/p3_detail/FINE_HEAD.md)
 
-[课题中期报告：固定裁片预算下的航拍小目标检测](docs/paper/中期报告.md) 汇总保护性窗口平移、跨视图融合和单窗预算分配的配对实验。
+[课题中期报告](docs/paper/中期报告.md) 和 [YOLO11s 框架图](docs/reproduce/proposal/yolo11s-inference-map.svg) 按同一编号标出①保护性窗口平移、②弱响应小框单窗排序、③跨视图保留整图小框，以及④整图步长 4 检测分支，并在报告中给出各自的配对结果。
 
 第四个候选方向已评测 P2 → P3 融合、检测头上下文和有效画面网格。在同一 640 张量、单次前向和原网格面积预算内，把灰色填充区的网格分给真实画面，两份固定权重在 DET test-dev 分别净少漏 1,381 / 1,407 个极小目标，在源编号独立的 VID 抽帧上净少漏 51 / 75 个。注意力的独立增益尚未稳定。[方案和代码](experiments/p3_detail/) · [完整对照与视频复核](experiments/p3_detail/CONTEXT.md)
 

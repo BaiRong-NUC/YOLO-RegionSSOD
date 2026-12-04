@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1190" viewBox="0 0 1400 1190" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
-  <title id="title">YOLO11s 推理框架与三处实验改动</title>
-  <desc id="desc">整图经过第 0 至 23 层。检测头的 P3 响应生成候选窗口，单视图 NMS 生成整图粗框。①保护性平移和②单窗预算分配分别替换裁片入口的窗口决策；③选择性保留整图框替换跨视图合并规则。三个实验分别与基线比较。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1360" viewBox="0 0 1400 1360" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">YOLO11s 整图与裁片检测中的四处改动</title>
+  <desc id="desc">④在第 23 层 Detect 内增加步长 4 分支，输入来自第 2 层 P2 和第 16 层 P3。裁片实验沿用原版检测头，①保护性平移和②单窗排序分别作用在裁片入口，③在跨视图合并时决定是否保留整图小框。四项分别评测。</desc>
   <defs>
     <marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 9 4.5 0 9Z" fill="#405976"/></marker>
     <style>
@@ -10,22 +10,32 @@
       .wire,.lead{fill:none;stroke:#405976;stroke-width:2.5;stroke-linejoin:round}.wire{marker-end:url(#arrow)}.lead{stroke:#ae710c;stroke-dasharray:6 5}
     </style>
   </defs>
-  <rect width="1400" height="1190" fill="#fafcfe"/>
-  <text class="title" x="54" y="69">三个改动在 YOLO11s 推理框架的什么位置？</text>
-  <text class="note" x="56" y="111">实线表示数据流，金色框标出独立实验。层号从 0 起，按两份实际检测权重核对。</text>
+  <rect width="1400" height="1360" fill="#fafcfe"/>
+  <text class="title" x="54" y="69">四个改动在 YOLO11s 的什么位置？</text>
+  <text class="note" x="56" y="111">金色框对应四项独立实验。④只测整图；下方①–③使用原版检测头的整图与裁片预测。</text>
 
   <!-- 第一遍前向：三个尺度在第 23 层汇合，P3 分类响应从检测头输出读取。 -->
-  <rect x="52" y="142" width="1296" height="177" rx="16" fill="#e2edf5"/>
+  <rect x="52" y="142" width="1296" height="338" rx="16" fill="#e2edf5"/>
   <text class="section" x="73" y="181">整图前向　·　YOLO11s</text>
   <g class="normal">
     <rect x="76" y="200" width="213" height="91" rx="9"/><rect x="333" y="200" width="249" height="91" rx="9"/>
     <rect x="626" y="200" width="367" height="91" rx="9"/><rect x="1037" y="200" width="285" height="91" rx="9"/>
   </g>
   <g class="wire"><path d="M289 245H328"/><path d="M582 245H621"/><path d="M993 245H1032"/></g>
-  <g class="name"><text x="96" y="240">整图输入</text><text x="353" y="240">Backbone</text><text x="646" y="240">Neck　多尺度融合</text><text x="1057" y="240">Detect　检测头</text></g>
+  <g class="name"><text x="96" y="240">整图输入</text><text x="353" y="240">Backbone</text><text x="646" y="240">Neck　多尺度融合</text><text x="1057" y="240">Detect　检测头 ④</text></g>
   <g class="note"><text x="96" y="270">补边至 640 × 640</text><text x="353" y="270">第 0–10 层</text><text x="646" y="270">第 11–22 层 · 输出层 16 / 19 / 22</text><text x="1057" y="270">第 23 层 · P3 / P4 / P5</text></g>
 
-  <path class="wire" d="M1178 291V343H313V378"/><path class="wire" d="M1178 343V378"/>
+  <!-- 从两层引出真实特征，第四条预测分支与原有三路在 Detect 内汇合。 -->
+  <path class="wire" d="M456 291V381H611"/><text class="note" x="310" y="363">第 2 层 P2</text>
+  <path class="wire" d="M818 291V343"/><text class="note" x="831" y="326">第 16 层 P3</text>
+  <rect class="method" x="616" y="348" width="500" height="111" rx="9"/>
+  <text class="accent" x="637" y="380">④　步长 4 的小目标检测分支</text>
+  <text class="body" x="637" y="412">P2 投影 + P3 上采样 → 160 × 160 网格</text>
+  <text class="note" x="637" y="440">用完整框标注训练新增分支，预测类别和框</text>
+  <path class="wire" d="M1116 400H1194V295"/>
+  <text class="note" x="1206" y="372">接入第 23 层</text>
+  <g transform="translate(0 170)">
+  <path class="wire" d="M1322 75H1362V343H313V378"/><path class="wire" d="M1178 343V378"/>
   <circle cx="1178" cy="343" r="4.5" fill="#405976"/>
   <rect class="normal" x="76" y="383" width="474" height="100" rx="10"/>
   <text class="name" x="99" y="423">P3 分类热图　·　NMS 前</text>
@@ -63,4 +73,5 @@
   <path class="wire" d="M875 1041V1081"/>
   <rect x="646" y="1086" width="455" height="62" rx="10" fill="#214561"/>
   <text x="873" y="1125" text-anchor="middle" style="fill:white;font-size:23px;font-weight:700">输出整张图的十类水平框</text>
+  </g>
 </svg>
