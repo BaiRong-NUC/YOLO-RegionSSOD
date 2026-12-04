@@ -4,6 +4,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from experiments.p3_detail.view_attention import ViewDetector
+
 
 class ContextConcat(nn.Module):
     def __init__(self, strength, source):
@@ -152,7 +154,8 @@ DENSE = {'upsample640': (0, DenseSpatialGrid, 'bilinear'),
          'phase_dense': (0, PhaseDenseStem, 'bilinear'), 'phase_edge': (0, PhaseDenseStem, 'edge')}
 SCORE_CONTEXT = {'score_uniform': 'uniform', 'score_global': 'global', 'score_ring': 'ring',
                  'score_compete': 'competition'}
-CONTEXT = ('original', 'input960', *CONTRAST, *NATIVE, *DENSE, *SCORE_CONTEXT)
+VIEWS = ('view_concat', 'view_mean', 'view_weighted')
+CONTEXT = ('original', 'input960', *CONTRAST, *NATIVE, *DENSE, *SCORE_CONTEXT, *VIEWS)
 
 
 def apply_context(model, arm):
@@ -161,6 +164,10 @@ def apply_context(model, arm):
     layers = model.model
     if len(layers) != 24 or layers[15].f != [-1, 4] or type(layers[15]).__name__ != 'Concat':
         raise ValueError('上下文实验需要原 YOLO11s 第 15 层拼接')
+    if arm in VIEWS:
+        model.__class__ = ViewDetector
+        model.view_rule = arm
+        return
     if arm in SCORE_CONTEXT:
         classifier = layers[-1].cv3[0]
         classifier[-1] = NeighborScores(classifier[-1], SCORE_CONTEXT[arm])

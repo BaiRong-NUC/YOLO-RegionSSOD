@@ -11,6 +11,7 @@ from experiments.p3_detail.model import install_branch
 from experiments.p3_detail.context import ContextConcat, DenseSpatialGrid, NeighborScores, PhaseStem, apply_context
 from experiments.p3_detail.operating_point import counts, threshold_at_budget
 from experiments.p3_detail.quality_head import ContextQualityDetect, QualityAdapter
+from experiments.p3_detail.view_attention import align_mirror
 from experiments.window_shift.evaluate import match_objects
 
 
@@ -102,3 +103,11 @@ def test_quality_adapter_zero_restores_decoded_boxes_and_scores(spatial):
         head.adapter = QualityAdapter(10)
         # 非方形、多图和三个步长的锚点必须与原解码顺序一致。
         torch.testing.assert_close(model(image)[0], expected, rtol=0, atol=0)
+
+
+def test_mirror_reverses_each_grid_and_restores_box_centers():
+    levels = [torch.empty(1, 1, 3, 4), torch.empty(1, 1, 2, 2)]
+    prediction = torch.arange(16).float().repeat(1, 14, 1)
+    aligned = align_mirror(prediction, levels, 32)
+    assert aligned[0, 0, 0] == 29 and aligned[0, 4, 12] == 13
+    torch.testing.assert_close(align_mirror(aligned, levels, 32), prediction)
