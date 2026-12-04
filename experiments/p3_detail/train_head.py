@@ -1,0 +1,68 @@
+"""在固定训练子集上，仅更新 P3 分类修正层，原检测器及 BN 统计均冻结。"""
+
+import argparse
+from functools import partial
+from pathlib import Path
+import random
+
+import torch
+from ultralytics import YOLO
+from ultralytics.models.yolo.detect import DetectionTrainer
+import yaml
+
+from experiments.p3_detail.evaluate import ROOT, start_weight
+from experiments.p3_detail.head_context import ContextClassifier
+
+
+class ContextTrainer(DetectionTrainer):
+    def __init__(self, *args, spatial, **kwargs):
+        self.spatial = spatial
+        super().__init__(*args, **kwargs)
+
+    def get_model(self, cfg=None, weights=None, verbose=True):
+        model = super().get_model(cfg, weights, verbose)
+        branch = model.model[-1].cv3[0]
+        branch[-1] = ContextClassifier(branch[-1], self.spatial)
+        return model
+
+    def build_optimizer(self, model, *args, **kwargs):
+        # 在训练器的通用解冻逻辑之后绑定优化器，避免任何原始权重被更新。
+        model.requires_grad_(False)
+        delta = model.model[-1].cv3[0][-1].delta
+        delta.requires_grad_(True)
+        return torch.optim.AdamW(delta.parameters(), lr=self.args.lr0, weight_decay=self.args.weight_decay)
+
+    def _model_train(self):
+        super()._model_train()
+        for module in self.model.modules():
+            if isinstance(module, torch.nn.BatchNorm2d):
+                module.eval()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--seed', required=True, type=int, choices=(0, 1))
+    parser.add_argument('--arm', required=True, choices=('point', 'spatial'))
+    parser.add_argument('--project', required=True, type=Path)
+    args = parser.parse_args()
+    project = args.project.resolve()
+    project.mkdir(parents=True, exist_ok=True)
+    config = yaml.safe_load((ROOT / 'data/visdrone/dataset.yaml').read_text(encoding='utf8'))
+    for split, count in [('train', 384), ('val', 32)]:
+        files = sorted((ROOT / 'data/visdrone/images' / split).glob('*.jpg'))
+        chosen = sorted(random.Random(2026).sample(files, count))
+        manifest = project / f'{split}.txt'
+        manifest.write_text(''.join(p.as_posix() + '\n' for p in chosen), encoding='utf8')
+        config[split] = str(manifest)
+    data = project / 'data.yaml'
+    data.write_text(yaml.safe_dump(config), encoding='utf8')
+    YOLO(str(start_weight(args.seed))).train(
+        trainer=partial(ContextTrainer, spatial=args.arm == 'spatial'), data=str(data),
+        project=str(project), name=f'{args.arm}-s{args.seed}', seed=args.seed, epochs=8, batch=8,
+        imgsz=640, optimizer='AdamW', lr0=0.001, nbs=8, warmup_epochs=0, workers=0, device=0,
+        mosaic=0, close_mosaic=0, scale=0, translate=0, amp=False, deterministic=True,
+        plots=False, max_det=500)
+
+
+if __name__ == '__main__':
+    main()
