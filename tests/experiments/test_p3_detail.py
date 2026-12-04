@@ -8,6 +8,7 @@ import numpy as np
 from ultralytics.nn.tasks import DetectionModel
 
 from experiments.p3_detail.model import install_branch
+from experiments.p3_detail.fine_head import install_fine_head
 from experiments.p3_detail.context import ContextConcat, DenseSpatialGrid, NeighborScores, PhaseStem, apply_context
 from experiments.p3_detail.operating_point import counts, threshold_at_budget
 from experiments.p3_detail.quality_head import ContextQualityDetect, QualityAdapter
@@ -15,6 +16,21 @@ from experiments.p3_detail.view_attention import align_mirror
 from experiments.p3_detail.content_grid import content_bounds, grid_size
 from experiments.p3_detail.spatial_sampling import attention_sample, restore_boxes
 from experiments.window_shift.evaluate import match_objects
+
+
+@pytest.mark.parametrize('pooled,coarse,stride', [(False, False, 4), (True, False, 4), (False, True, 8)])
+def test_extra_head_preserves_existing_boxes(pooled, coarse, stride):
+    base = DetectionModel('yolo11s.yaml', nc=10, verbose=False).eval()
+    candidate = install_fine_head(deepcopy(base), pooled, coarse).eval()
+    image = torch.rand(1, 3, 96, 128)
+    with torch.no_grad():
+        before = base(image)[0]
+        after, raw = candidate(image)
+    # 首三层框包含解码后的位置和类别分数，附加层需使用自己的实际步长。
+    torch.testing.assert_close(after[..., :before.shape[-1]], before, rtol=0, atol=0)
+    assert candidate.model[-1].stride[-1] == stride
+    assert raw['feats'][-1].shape[-2:] == (96 // stride, 128 // stride)
+    assert after.shape[-1] == before.shape[-1] + (96 // stride) * (128 // stride)
 
 
 @pytest.mark.parametrize('arm', ['B', 'C', 'D'])

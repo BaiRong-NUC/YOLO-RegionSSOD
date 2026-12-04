@@ -47,13 +47,7 @@ class ContextTrainer(DetectionTrainer):
                 module.eval()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--seed', required=True, type=int, choices=(0, 1))
-    parser.add_argument('--arm', required=True, choices=('point', 'spatial', 'joint_point', 'joint_spatial'))
-    parser.add_argument('--project', required=True, type=Path)
-    args = parser.parse_args()
-    project = args.project.resolve()
+def subset_data(project):
     project.mkdir(parents=True, exist_ok=True)
     config = yaml.safe_load((ROOT / 'data/visdrone/dataset.yaml').read_text(encoding='utf8'))
     for split, count in [('train', 384), ('val', 32)]:
@@ -64,6 +58,17 @@ def main():
         config[split] = str(manifest)
     data = project / 'data.yaml'
     data.write_text(yaml.safe_dump(config), encoding='utf8')
+    return data
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--seed', required=True, type=int, choices=(0, 1))
+    parser.add_argument('--arm', required=True, choices=('point', 'spatial', 'joint_point', 'joint_spatial'))
+    parser.add_argument('--project', required=True, type=Path)
+    args = parser.parse_args()
+    project = args.project.resolve()
+    data = subset_data(project)
     YOLO(str(start_weight(args.seed))).train(
         trainer=partial(ContextTrainer, spatial=args.arm.endswith('spatial'), joint=args.arm.startswith('joint_')), data=str(data),
         project=str(project), name=f'{args.arm}-s{args.seed}', seed=args.seed, epochs=8, batch=8,
