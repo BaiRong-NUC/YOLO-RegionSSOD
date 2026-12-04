@@ -9,9 +9,10 @@ from uuid import uuid4
 
 import numpy as np
 import torch
-from ultralytics import YOLO, __version__
+from ultralytics import __version__
 
 from experiments.window_shift.evaluate import match_objects
+from experiments.p3_detail.scene_bn import read_model
 from experiments.p3_detail.context import CONTEXT, apply_context
 from scripts.reproduce.sahi.evaluate_visdrone import ROOT, evaluate, read_validation
 
@@ -64,8 +65,9 @@ def main():
     reference = None
     previous = None
     for index, weight in enumerate(weights):
-        model = YOLO(str(weight))
-        apply_context(model.model, arms[index])
+        model = read_model(weight)
+        if arms[index] != 'original':
+            apply_context(model.model, arms[index])
         size = 960 if arms[index] == 'input960' else 640
         def predict(image):
             return model.predict(image, imgsz=size, rect=False, conf=0.001, iou=0.7,

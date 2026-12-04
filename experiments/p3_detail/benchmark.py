@@ -8,8 +8,8 @@ from uuid import uuid4
 
 import numpy as np
 import torch
-from ultralytics import YOLO
 
+from experiments.p3_detail.scene_bn import read_model
 from experiments.p3_detail.context import CONTEXT, apply_context
 from experiments.p3_detail.evaluate import ROOT, read_validation
 
@@ -23,8 +23,9 @@ def main():
     for arm, path in args.model:
         if arm not in CONTEXT:
             parser.error(f'未知实验臂 {arm}')
-        model = YOLO(path)
-        apply_context(model.model, arm)
+        model = read_model(path)
+        if arm != 'original':
+            apply_context(model.model, arm)
         models.append((model, 960 if arm == 'input960' else 640))
 
     def predict(index, image):
