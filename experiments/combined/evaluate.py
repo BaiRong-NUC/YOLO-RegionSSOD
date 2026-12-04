@@ -23,7 +23,7 @@ from scripts.reproduce.sahi.evaluate_visdrone import ROOT, evaluate, read_valida
 ARMS = ('whole', 'one_density', 'guided', 'fine_whole', 'combined')
 
 
-def predict(image, arm, original, fine):
+def predict(image, arm, original, fine, crop_budget=1):
     whole = fine if arm in ('combined', 'fine_whole') else original
     if arm in ('whole', 'fine_whole'):
         return whole.forward(image).cpu().numpy(), []
@@ -34,7 +34,11 @@ def predict(image, arm, original, fine):
     if arm != 'guided':
         boxes = coarse.cpu().numpy()
         rule = 'one_weak' if arm == 'combined' else 'one_density'
-        windows = [windows[i] for i in choose_one(boxes, windows, rule, 0)]
+        indices = choose_one(boxes, windows, rule, 0)
+        if arm == 'combined' and crop_budget == 2:
+            # YOLC 本身至多给两窗；保留优先窗，也复检剩余候选。
+            indices += [i for i in range(len(windows)) if i not in indices]
+        windows = [windows[i] for i in indices]
         if arm == 'combined':
             # 仅移动真要复检的窗口，保护规则不能依赖已被预算筛掉的窗口。
             windows = choose(windows, heat, w, h, 'protected_shift', coarse_boxes=boxes)
@@ -70,7 +74,8 @@ def summarize(path, gt, images):
                  **evaluate(gt, detections)), matched, tiny_hits)
 
 
-def run(split, limit):
+def run(split, limit, crop_budget=1):
+    protocols = ARMS if crop_budget == 1 else ('guided', 'combined')
     images, gt = read_validation(ROOT / 'data/visdrone', limit, split, rgb=False)
     folder = Path(__file__).with_name('outputs') / f'{split}-{uuid4().hex[:10]}'
     folder.mkdir(parents=True)
@@ -78,33 +83,38 @@ def run(split, limit):
     small = sum(a['area'] <= 1024 for a in gt.anns.values())
     tiny = sum(a['area'] <= 1024 and min(a['bbox'][2:])*640/max(images[a['image_id']-1].shape[:2]) < 8
                for a in gt.anns.values())
-    report = dict(split=split, images=len(images), small=small, tiny=tiny, gpu=torch.cuda.get_device_name(),
+    report = dict(split=split, crop_budget=crop_budget, images=len(images), small=small, tiny=tiny, gpu=torch.cuda.get_device_name(),
                   backend=type(gt).__module__, torch=torch.__version__, seeds=[])
     for seed in (0, 1):
         weights = [start_weight(seed), ROOT / f'experiments/p3_detail/outputs/fine384/detail-s{seed}/weights/last.pt']
         models = [Detector(p) for p in weights]
         with ExitStack() as stack:
-            streams = {arm: stack.enter_context((folder / f'{seed}-{arm}.jsonl').open('w', encoding='utf8')) for arm in ARMS}
+            streams = {arm: stack.enter_context((folder / f'{seed}-{arm}.jsonl').open('w', encoding='utf8')) for arm in protocols}
             for image in images[:5]:
-                for arm in ARMS:
-                    predict(image, arm, *models)
+                for arm in protocols:
+                    predict(image, arm, *models, crop_budget)
             for i, image in enumerate(images, 1):
                 # 按图轮换首个方案，计时到检测框回到 CPU，推理结果在计时外保存。
-                offset = (i-1) % len(ARMS)
-                for arm in ARMS[offset:] + ARMS[:offset]:
+                offset = (i-1) % len(protocols)
+                sizes = {}
+                for arm in protocols[offset:] + protocols[:offset]:
                     torch.cuda.synchronize()
                     start = perf_counter()
-                    boxes, windows = predict(image, arm, *models)
+                    boxes, windows = predict(image, arm, *models, crop_budget)
                     elapsed = (perf_counter()-start)*1000
+                    if crop_budget == 2:
+                        sizes[arm] = sorted((r-l, b-t) for l,t,r,b in windows)
                     row = dict(id=i, windows=windows, ms=elapsed, boxes=boxes.tolist())
                     print(json.dumps(row, separators=(',', ':')), file=streams[arm])
+                if crop_budget == 2 and sizes['guided'] != sizes['combined']:
+                    raise ValueError(f'第 {i} 图两臂的裁片预算不一致：{sizes}')
                 if i % 250 == 0:
                     print(seed, i, flush=True)
         arms, hits, tiny_hits = {}, {}, {}
-        for arm in ARMS:
+        for arm in protocols:
             result, hits[arm], tiny_hits[arm] = summarize(folder / f'{seed}-{arm}.jsonl', gt, images)
             arms[arm] = dict(**result, missed=small-len(hits[arm]), tiny_missed=tiny-len(tiny_hits[arm]))
-        for arm in ARMS[:-1]:
+        for arm in protocols[:-1]:
             arms[arm]['combined_vs_arm'] = paired_counts(hits[arm], hits['combined'])
         digests = {}
         for path in weights:
@@ -119,5 +129,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--split', choices=('val', 'test'), default='test')
     parser.add_argument('--limit', type=int)
+    parser.add_argument('--crop-budget', choices=(1, 2), type=int, default=1)
     args = parser.parse_args()
-    run(args.split, args.limit)
+    run(args.split, args.limit, args.crop_budget)

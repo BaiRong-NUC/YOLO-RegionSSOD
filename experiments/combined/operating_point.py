@@ -30,10 +30,15 @@ def score_trace(folder, seed, gt):
 def compare(val, test):
     thresholds = {}
     results = []
+    budget = None
     for folder, split in [(val, 'val'), (test, 'test')]:
         report = json.loads((folder / 'summary.json').read_text(encoding='utf8'))
         if report['split'] != split or len(report['seeds']) != 2:
             raise ValueError('需要 val 和 test-dev 上两份起点的完整报告')
+        if split == 'val':
+            budget = report.get('crop_budget', 1)
+        elif budget != report.get('crop_budget', 1):
+            raise ValueError('校准和复核必须使用同一裁片预算')
         images, gt = read_validation(ROOT / 'data/visdrone', None, split, rgb=False)
         assert len(images) == report['images']
         del images
@@ -41,7 +46,8 @@ def compare(val, test):
             seed, arms = entry['seed'], entry['arms']
             scores = score_trace(folder, seed, gt)
             assert counts(scores, .25) == dict(fp=arms['combined']['fp'], small=report['small']-arms['combined']['missed'])
-            for arm in ('whole', 'one_density', 'guided'):
+            references = ('guided',) if budget == 2 else ('whole', 'one_density', 'guided')
+            for arm in references:
                 ref = arms[arm]
                 if split == 'val':
                     thresholds[seed, arm] = threshold_at_budget(scores, ref['fp']), entry['weights']
