@@ -50,10 +50,11 @@ def main():
     report = dict(split=args.split, images=len(images), ultralytics=__version__, torch=torch.__version__,
                   gpu=torch.cuda.get_device_name(), runs=[])
     reference = None
+    previous = None
     for index, weight in enumerate(weights):
         model = YOLO(str(weight))
         def predict(image):
-            return model.predict(image, imgsz=640, rect=False, half=False, conf=0.001, iou=0.7,
+            return model.predict(image, imgsz=640, rect=False, conf=0.001, iou=0.7,
                                  max_det=500, verbose=False, device=0)[0].boxes.data.cpu().numpy()
 
         for image in images[:5]:
@@ -87,8 +88,11 @@ def main():
             result[group] = dict(total=total, missed=missed, missed_pct=100 * missed / total if total else None)
             if args.weights and reference is not None:
                 result[group]['vs_first'] = paired(rows, reference, group)
+                if index > 1:
+                    result[group]['vs_previous'] = paired(rows, previous, group)
         if reference is None:
             reference = rows
+        previous = rows
         report['runs'].append(result)
         (output / 'summary.json').write_text(json.dumps(report, indent=2), encoding='utf8')
         print(result, flush=True)
