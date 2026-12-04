@@ -4,10 +4,13 @@ from copy import deepcopy
 
 import pytest
 import torch
+import numpy as np
 from ultralytics.nn.tasks import DetectionModel
 
 from experiments.p3_detail.model import install_branch
-from experiments.p3_detail.context import ContextConcat, DenseSpatialGrid, PhaseStem, apply_context
+from experiments.p3_detail.context import ContextConcat, DenseSpatialGrid, NeighborScores, PhaseStem, apply_context
+from experiments.p3_detail.operating_point import counts, threshold_at_budget
+from experiments.window_shift.evaluate import match_objects
 
 
 @pytest.mark.parametrize('arm', ['B', 'C', 'D'])
@@ -63,3 +66,24 @@ def test_phase_stem_preserves_sampling_origin():
         apply_context(model, 'phase_dense')
         assert model.model[0](data).shape[-2:] == (96, 144)
         assert model(data)[0].shape[-1] == 24*36 + 12*18 + 6*9
+
+
+def test_ring_excludes_center_and_keeps_classes_separate():
+    module = NeighborScores(torch.nn.Identity(), 'ring')
+    scores = torch.full((1, 2, 12, 12), -10.0)
+    scores[0, 0, 5, 5] = 8
+    delta = module(scores) - scores
+    # 相邻一格仍在排除范围内，同类别隔三格才获得邻域支持。
+    assert delta[0, 0, 5, 5] < 0 and delta[0, 0, 5, 6] < 0
+    assert delta[0, 0, 5, 8] > 0.8 and delta[0, 1, 5, 8] < 0
+    assert delta[0, 0, 0, 0] < 0
+
+
+def test_score_trace_keeps_matches_and_fp_budget_ties():
+    truth = [dict(id=7, bbox=[1, 1, 2, 2], category_id=1, area=4)]
+    boxes = np.array([[1, 1, 3, 3, .6, 0], [1, 1, 3, 3, .4, 0], [1, 1, 3, 3, .4, 0]])
+    events = []
+    assert match_objects(boxes, truth, .10, events=events) == ({7}, 2)
+    assert events == [(.6, 7), (.4, None), (.4, None)]
+    scores = {'fp': np.array([.4, .4]), 'lt8': np.array([.6])}
+    assert counts(scores, threshold_at_budget(scores, 1)) == {'fp': 0, 'lt8': 1}

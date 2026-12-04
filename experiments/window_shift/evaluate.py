@@ -13,7 +13,7 @@ import numpy as np
 from experiments.window_shift.placement import FIRST_ROUND, PROTECTION_ROUND
 
 
-def match_objects(boxes, annotations, confidence):
+def match_objects(boxes, annotations, confidence, *, events=None):
     """所有尺寸真值共同参与同类一对一匹配，最后按小目标标注 ID 统计。"""
     xywh = np.array([obj['bbox'] for obj in annotations], dtype=float).reshape(-1, 4)
     ends = xywh[:, :2] + xywh[:, 2:]
@@ -32,9 +32,14 @@ def match_objects(boxes, annotations, confidence):
             ious = intersection / np.maximum(union, 1e-12)
             best = ious.argmax()
             if ious[best] >= 0.5:
-                used[indices[best]] = True
+                selected = indices[best]
+                used[selected] = True
+                if events is not None:
+                    events.append((float(row[4]), annotations[selected]['id']))
                 continue
         fp += 1
+        if events is not None:
+            events.append((float(row[4]), None))
     return {obj['id'] for obj, found in zip(annotations, used) if found and obj['area'] <= 32**2}, fp
 
 

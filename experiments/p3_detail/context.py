@@ -113,6 +113,32 @@ class MixedStem(nn.Module):
         return smooth + weight * residual
 
 
+class NeighborScores(nn.Module):
+    def __init__(self, classifier, rule):
+        super().__init__()
+        self.classifier = classifier
+        self.rule = rule
+
+    def forward(self, features):
+        logits = self.classifier(features)
+        if self.rule == 'uniform':
+            return logits + 0.25
+        prob = logits.sigmoid()
+        if self.rule == 'global':
+            support = prob.amax(dim=(2, 3), keepdim=True)
+        else:
+            # 9×9 方环排除中心 3×3，减少同一物体紧邻网格的重复响应。
+            h, w = logits.shape[-2:]
+            nearby = F.pad(F.max_pool2d(prob, 3, 1, 1), (3, 3, 3, 3))
+            support = torch.zeros_like(prob)
+            for y, x in ((0, 0), (0, 3), (0, 6), (3, 0), (3, 6), (6, 0), (6, 3), (6, 6)):
+                support = torch.maximum(support, nearby[..., y:y+h, x:x+w])
+        if self.rule == 'competition':
+            # 邻域中已有强响应时，减小对中心候选的提升；偏置固定于开发阶段。
+            return logits + 0.4 - 0.7 * support
+        return logits + (support - 0.15)
+
+
 CONTRAST = {'fine025': ('fine', 0.25), 'fine050': ('fine', 0.50), 'coarse025': ('coarse', 0.25)}
 NATIVE = {'native_sharp': (1, StemContext, 0.5), 'native_soft': (1, StemContext, -0.5),
           'phase025': (0, PhaseStem, 0.25), 'phase050': (0, PhaseStem, 0.5)}
@@ -124,7 +150,9 @@ DENSE = {'upsample640': (0, DenseSpatialGrid, 'bilinear'),
          'dense_nearest': (3, DenseSpatialGrid, 'nearest'), 'stem_dense': (1, DenseSpatialGrid, 'bilinear'),
          'stem_edge': (1, DenseSpatialGrid, 'edge'), 'stem_nearest': (1, DenseSpatialGrid, 'nearest'),
          'phase_dense': (0, PhaseDenseStem, 'bilinear'), 'phase_edge': (0, PhaseDenseStem, 'edge')}
-CONTEXT = ('original', 'input960', *CONTRAST, *NATIVE, *DENSE)
+SCORE_CONTEXT = {'score_uniform': 'uniform', 'score_global': 'global', 'score_ring': 'ring',
+                 'score_compete': 'competition'}
+CONTEXT = ('original', 'input960', *CONTRAST, *NATIVE, *DENSE, *SCORE_CONTEXT)
 
 
 def apply_context(model, arm):
@@ -133,6 +161,10 @@ def apply_context(model, arm):
     layers = model.model
     if len(layers) != 24 or layers[15].f != [-1, 4] or type(layers[15]).__name__ != 'Concat':
         raise ValueError('上下文实验需要原 YOLO11s 第 15 层拼接')
+    if arm in SCORE_CONTEXT:
+        classifier = layers[-1].cv3[0]
+        classifier[-1] = NeighborScores(classifier[-1], SCORE_CONTEXT[arm])
+        return
     if arm in CONTRAST:
         index = 15
         source, strength = CONTRAST[arm]

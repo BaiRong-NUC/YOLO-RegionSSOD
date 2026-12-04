@@ -44,6 +44,7 @@ def main():
     parser.add_argument('--weights', nargs='+', type=Path, help='同一起点的 A B C，依序传入')
     parser.add_argument('--context', nargs='+', choices=CONTEXT, help='同一冻结起点的各上下文规则，原版放在第一列')
     parser.add_argument('--limit', type=int, help='按文件名排序的前 N 图，仅作开发筛选')
+    parser.add_argument('--score-trace', action='store_true', help='保留 ≥0.10 的匹配分数，用于误检预算对照')
     args = parser.parse_args()
     weights = args.weights or [start_weight(0), start_weight(1)]
     if args.context and (len(weights) != 1 or args.context[0] != 'original'):
@@ -78,13 +79,23 @@ def main():
             boxes = predict(image)
             ms = (perf_counter() - start) * 1000  # CPU 回读已同步 GPU。
             truth = gt.imgToAnns[image_id]
-            matched, fp = match_objects(boxes, truth, 0.25)
+            if args.score_trace:
+                events = []
+                match_objects(boxes, truth, 0.10, events=events)
+                matched = {idx for score, idx in events if score >= 0.25 and idx is not None}
+                fp = sum(score >= 0.25 and idx is None for score, idx in events)
+            else:
+                matched, fp = match_objects(boxes, truth, 0.25)
             gain = 640 / max(image.shape[:2])
             small = {obj['id'] for obj in truth if obj['area'] <= 1024}
             tiny = {obj['id'] for obj in truth if obj['id'] in small and min(obj['bbox'][2:]) * gain < 8}
             other = small - tiny
             rows.append(dict(image=gt.imgs[image_id]['file_name'], lt8=sorted(tiny & matched),
                              ge8=sorted(other & matched), n_lt8=len(tiny), n_ge8=len(other), fp=fp, ms=ms))
+            if args.score_trace:
+                rows[-1].update(fp_scores=[s for s, i in events if i is None],
+                                lt8_scores=[s for s, i in events if i in tiny],
+                                ge8_scores=[s for s, i in events if i in other])
             for x, y, r, b, score, label in boxes:
                 detections.append(dict(image_id=image_id, category_id=int(label)+1, score=float(score),
                                        bbox=list(map(float, (x, y, r-x, b-y)))))
