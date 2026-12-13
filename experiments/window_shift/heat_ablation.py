@@ -1,4 +1,4 @@
-"""逐图固定 P3 的裁片预算，比较四种复检热图。"""
+"""比较固定窗口预算的四种热图，或对照 P3、混合和全 P2 选窗。"""
 
 import argparse
 from contextlib import ExitStack
@@ -23,6 +23,7 @@ from scripts.reproduce.sahi.evaluate_visdrone import ROOT, read_validation
 
 
 ARMS = ('p3', 'p2', 'maximum', 'mean')
+WINDOW_ARMS = ('p3', 'p2', 'full_p2')
 
 
 class DualPredictor(HeatPredictor):
@@ -44,7 +45,7 @@ class WholeDetector(Detector):
 def select_heat(arm, p3, p2):
     if arm == 'p3':
         return p3
-    if arm == 'p2':
+    if arm in ('p2', 'full_p2'):
         return p2
     aligned = cv2.resize(p3, p2.shape[::-1], interpolation=cv2.INTER_LINEAR)
     if arm == 'maximum':
@@ -74,9 +75,12 @@ def predict(image, arm, whole, crop):
     boxes = whole.forward(image, capture=True)
     maps = whole.model.predictor
     heat = select_heat(arm, maps.heat, maps.p2)
-    reference = cluster_windows(maps.heat, width, height)
-    proposals = reference if arm == 'p3' else cluster_windows(heat, width, height)
-    initial = match_budget(reference, proposals, width, height)
+    # 全 P2 直接使用聚类得到的窗口，候选不足也不再由 P3 补窗。
+    proposals = cluster_windows(heat, width, height)
+    initial = proposals
+    if arm not in ('p3', 'full_p2'):
+        reference = cluster_windows(maps.heat, width, height)
+        initial = match_budget(reference, proposals, width, height)
     windows = choose(initial, heat, width, height, 'protected_shift', coarse_boxes=boxes.cpu().numpy())
     tiles = []
     for left, top, right, bottom in windows:
@@ -86,8 +90,10 @@ def predict(image, arm, whole, crop):
     return fuse(boxes, windows, tiles, 'guided'), windows, len(proposals), heat
 
 
-def run(split, limit):
-    folder = Path(__file__).with_name('outputs') / f'heat-{split}-{uuid4().hex[:10]}'
+def run(split, limit, *, full_p2=False):
+    protocols = WINDOW_ARMS if full_p2 else ARMS
+    prefix = 'windows' if full_p2 else 'heat'
+    folder = Path(__file__).with_name('outputs') / f'{prefix}-{split}-{uuid4().hex[:10]}'
     folder.mkdir(parents=True)
     print(folder, flush=True)
     images, gt = read_validation(ROOT / 'data/visdrone', limit, split, rgb=False)
@@ -101,21 +107,24 @@ def run(split, limit):
         whole, crop = WholeDetector(fine), Detector(weights[1])
         if whole.model.model.model[-1].stride.tolist() != [8, 16, 32, 4]:
             raise ValueError('检测尺度顺序不符')
-        paths = {arm: folder / f'{seed}-{arm}.jsonl' for arm in ARMS}
+        paths = {arm: folder / f'{seed}-{arm}.jsonl' for arm in protocols}
         with ExitStack() as stack:
             streams = {arm: stack.enter_context(path.open('w', encoding='utf8')) for arm, path in paths.items()}
             for image in images[:5]:
-                for arm in ARMS:
+                for arm in protocols:
                     predict(image, arm, whole, crop)
             for i, image in enumerate(images, 1):
-                offset = (i - 1) % len(ARMS)
+                offset = (i - 1) % len(protocols)
                 budgets = set()
-                for arm in ARMS[offset:] + ARMS[:offset]:
+                for arm in protocols[offset:] + protocols[:offset]:
                     torch.cuda.synchronize()
                     start = perf_counter()
                     boxes, windows, proposed, heat = predict(image, arm, whole, crop)
                     elapsed = (perf_counter() - start) * 1000
-                    budgets.add(tuple((r - l, b - t) for l, t, r, b in windows))
+                    if arm != 'full_p2':
+                        budgets.add(tuple((r - l, b - t) for l, t, r, b in windows))
+                    elif len(windows) != proposed or proposed > 2:
+                        raise ValueError(f'第 {i} 张图全 P2 窗口数异常')
                     row = dict(id=i, windows=windows, proposed=proposed, ms=elapsed, boxes=boxes.tolist(),
                                peak=float(heat.max()), mean=float(heat.mean()), above=float((heat >= .1).mean()))
                     print(json.dumps(row, separators=(',', ':')), file=streams[arm])
@@ -128,8 +137,12 @@ def run(split, limit):
             metrics, hits, tiny_hits = summarize(path, gt, images)
             if arm == 'p3':
                 baseline = hits
+            if arm == 'p2':
+                mixed = hits
             arms[arm] = dict(**metrics, missed=len(small) - len(hits), tiny_missed=tiny - len(tiny_hits),
                              vs_p3=paired_counts(baseline, hits), **window_stats(path, gt, images))
+            if arm == 'full_p2':
+                arms[arm]['vs_mixed'] = paired_counts(mixed, hits)
             print(seed, arm, arms[arm], flush=True)
         digests = {}
         for path in weights:
@@ -142,12 +155,15 @@ def run(split, limit):
 def window_stats(path, gt, images):
     # 评测时按标注中心落入同一个 16×10 网格的小目标数定义密集区，独立于选窗热图。
     dense = dense_full = full = fallback = 0
+    crop_area = 0
     scores = []
     with path.open(encoding='utf8') as stream:
         for line in stream:
             row = json.loads(line)
             i = row['id']
             windows = row['windows']
+            # 按实际裁入的像素累计，重叠部分随每次复检重复计入。
+            crop_area += sum((r - l) * (b - t) for l, t, r, b in windows)
             fallback += max(0, len(windows) - row['proposed'])
             scores.append([row['peak'], row['mean'], row['above']])
             height, width = images[i - 1].shape[:2]
@@ -164,14 +180,15 @@ def window_stats(path, gt, images):
                     dense += len(objects)
                     dense_full += count
     return dict(full=full, dense=dense, dense_full=dense_full, fallback=fallback,
-                heat_means=np.mean(scores, axis=0).tolist())
+                heat_means=np.mean(scores, axis=0).tolist(), crop_pixels=crop_area)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--split', choices=('val', 'test'), default='val')
     parser.add_argument('--limit', type=int)
+    parser.add_argument('--full-p2', action='store_true', help='同时评测原 P3、混合与全 P2 选窗')
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error('图像数应大于零')
-    run(args.split, args.limit)
+    run(args.split, args.limit, full_p2=args.full_p2)

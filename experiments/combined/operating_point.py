@@ -44,8 +44,10 @@ def compare(val, test, *, heat=False):
         del images
         for entry in report['seeds']:
             seed, arms = entry['seed'], entry['arms']
-            # 热图实验有多个候选共用 P3 基线，组合实验则用一个候选对照多个基线。
-            if heat:
+            # 全 P2 分别对齐混合方案和原 P3 的误检预算。
+            if heat and 'full_p2' in arms:
+                pairs = [('p2', 'full_p2'), ('p3', 'full_p2')]
+            elif heat:
                 pairs = [('p3', name) for name in ('p2', 'maximum', 'mean')]
             else:
                 references = ('guided',) if budget == 2 else ('whole', 'one_density', 'guided')
@@ -76,6 +78,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('val', type=Path)
     parser.add_argument('test', type=Path)
-    parser.add_argument('--heat', action='store_true', help='四组热图实验，按 P3 的误检数校准')
+    parser.add_argument('--heat', action='store_true', help='按热图实验的对照组校准误检数')
     args = parser.parse_args()
     print(json.dumps(compare(args.val, args.test, heat=args.heat), indent=2))

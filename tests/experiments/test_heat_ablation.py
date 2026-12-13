@@ -1,8 +1,11 @@
+from types import SimpleNamespace
+
 import numpy as np
 import torch
 from ultralytics.models.yolo.detect import DetectionPredictor
 
 from experiments.window_shift.heat_ablation import DualPredictor, match_budget, select_heat
+from experiments.window_shift import heat_ablation
 
 
 def test_fine_head_heat_order_and_padding(monkeypatch):
@@ -30,3 +33,23 @@ def test_window_budget_at_edge_and_missing_proposal():
     reference = [(5, 5, 26, 25), (40, 40, 60, 64)]
     assert match_budget(reference, reference, 100, 80) == reference
     assert match_budget(reference, [(90, 0, 100, 8)], 100, 80) == [(79, 0, 100, 20), reference[1]]
+
+
+def test_full_p2_uses_only_its_own_windows(monkeypatch):
+    # P2 只有一扇窗，P3 有两扇且尺寸不同。全 P2 不应补窗或套用 P3 宽高。
+    maps = SimpleNamespace(heat=np.zeros((4, 4)), p2=np.zeros((8, 8)))
+    calls = []
+
+    def cluster(heat, width, height):
+        calls.append(heat.shape)
+        if heat is maps.p2:
+            return [(10, 20, 40, 60)]
+        return [(0, 0, 20, 20), (50, 50, 70, 70)]
+
+    monkeypatch.setattr(heat_ablation, 'cluster_windows', cluster)
+    detector = SimpleNamespace(model=SimpleNamespace(predictor=maps),
+                               forward=lambda image, capture=False: torch.empty(0, 6))
+    image = np.zeros((100, 100, 3))
+    _, windows, _, _ = heat_ablation.predict(image, 'full_p2', detector, detector)
+    assert calls == [(8, 8)]
+    assert windows == [(10, 20, 40, 60)]
