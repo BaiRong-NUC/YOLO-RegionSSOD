@@ -44,6 +44,24 @@
 
 固定 0.25 时，P2 裁片适合优先找回极小目标的场景。校准后两份权重的少漏收益均消失。测试集误检数有差异，不能据此推断测试集严格等误检时的差值。
 
+## 分开调整复检阈值
+
+整图保留 0.25。使用上述四尺度裁片，分别提高全部裁片框、仅裁片 P2 框的输出阈值。两种设置都在验证集按权重分别选择首次达到误检预算的阈值，再冻结到 test-dev。参照组始终是原版三尺度裁片 0.25。减半指验证集上相对参照组的新增误检减半，对齐指验证集误检总数相同。下表按权重 0 / 1 排列，净少漏为负表示多漏。
+
+| 调整范围 | 验证集目标 | 阈值（约） | val 净少漏 | val 误检变化 | test-dev 净少漏 | test-dev 误检变化 |
+|---|---|---|---:|---:|---:|---:|
+| 四尺度裁片统一 0.25 | 未校准 | 0.25 / 0.25 | 203 / 188 | +1,136 / +1,146 | 316 / 361 | +1,524 / +1,469 |
+| 全部裁片框 | 减半 | 0.264240 / 0.265716 | 17 / 3 | +568 / +573 | 83 / 121 | +724 / +639 |
+| 仅裁片 P2 | 减半 | 0.296054 / 0.296531 | 87 / 63 | +568 / +573 | 154 / 180 | +822 / +765 |
+| 全部裁片框 | 对齐 | 0.281050 / 0.282875 | −203 / −186 | 0 / 0 | −197 / −145 | −111 / −216 |
+| 仅裁片 P2 | 对齐 | 0.446277 / 0.444984 | −106 / −152 | 0 / 0 | −102 / −138 | −8 / −80 |
+
+仅调裁片 P2 至约 0.296 时，test-dev 相对原版复检找回 177 / 208 个小目标，同时新漏 23 / 28 个。相比四尺度裁片统一 0.25，误检减少 702 / 704 个，保留约 49% / 50% 的净少漏收益。按验证集对齐误检后，两种调法在 test-dev 都多漏。主方案继续用原版三尺度复检。
+
+按保存的逐图窗口重跑四尺度裁片，用 NMS 保留的索引区分前 8,400 个原三尺度候选和后 25,600 个 P2 候选。逐框核对分数至少 0.25 的裁片输出与历史合并记录。调整发生在去重和合并之后，每次过滤后重新进行同类一对一匹配。已被 NMS 抑制的候选无法补回。本轮仅评估输出工作点，耗时和 AP 见前文的模型对照。
+
+执行 `python -m experiments.window_shift.crop_threshold experiments/window_shift/outputs/crop_head-val-997e6da70f experiments/window_shift/outputs/crop_head-test-cc9cd0dbdd`，重放后可加 `--reuse` 使用两目录中的 `*-sources.npz`，结果写入各自的 `thresholds.json`。新跑的实验请替换为对应的两个目录。
+
 ## 复核入口
 
 在 `yolo` 环境分别执行 `python -m experiments.window_shift.heat_ablation --compare-crops --split val` 和 `python -m experiments.window_shift.heat_ablation --compare-crops --split test`。本次评测启用 `faster_coco_eval.init_as_pycocotools()` 兼容后端。本机输出位于本目录下 `outputs/crop_head-val-997e6da70f/` 和 `outputs/crop_head-test-cc9cd0dbdd/`。用 `python -m experiments.combined.operating_point <val目录> <test目录> --heat` 复核校准。
