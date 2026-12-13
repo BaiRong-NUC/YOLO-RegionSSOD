@@ -11,9 +11,9 @@ from experiments.window_shift.evaluate import match_objects
 from scripts.reproduce.sahi.evaluate_visdrone import ROOT, read_validation
 
 
-def score_trace(folder, seed, gt):
+def score_trace(folder, seed, gt, arm='combined'):
     fp, small = [], []
-    with (folder / f'{seed}-combined.jsonl').open(encoding='utf8') as stream:
+    with (folder / f'{seed}-{arm}.jsonl').open(encoding='utf8') as stream:
         for i, line in enumerate(stream, 1):
             row = json.loads(line)
             assert row['id'] == i
@@ -27,7 +27,7 @@ def score_trace(folder, seed, gt):
     return dict(fp=np.asarray(fp), small=np.asarray(small))
 
 
-def compare(val, test):
+def compare(val, test, *, heat=False):
     thresholds = {}
     results = []
     budget = None
@@ -44,19 +44,31 @@ def compare(val, test):
         del images
         for entry in report['seeds']:
             seed, arms = entry['seed'], entry['arms']
-            scores = score_trace(folder, seed, gt)
-            assert counts(scores, .25) == dict(fp=arms['combined']['fp'], small=report['small']-arms['combined']['missed'])
-            references = ('guided',) if budget == 2 else ('whole', 'one_density', 'guided')
-            for arm in references:
+            # 热图实验有多个候选共用 P3 基线，组合实验则用一个候选对照多个基线。
+            if heat:
+                pairs = [('p3', name) for name in ('p2', 'maximum', 'mean')]
+            else:
+                references = ('guided',) if budget == 2 else ('whole', 'one_density', 'guided')
+                pairs = [(name, 'combined') for name in references]
+            traces = {}
+            for arm, candidate in pairs:
+                if candidate not in traces:
+                    traces[candidate] = score_trace(folder, seed, gt, candidate)
+                scores = traces[candidate]
+                method = arms[candidate]
+                assert counts(scores, .25) == dict(fp=method['fp'], small=report['small']-method['missed'])
                 ref = arms[arm]
+                key = seed, arm, candidate
                 if split == 'val':
-                    thresholds[seed, arm] = threshold_at_budget(scores, ref['fp']), entry['weights']
-                threshold, weights = thresholds[seed, arm]
+                    thresholds[key] = threshold_at_budget(scores, ref['fp']), entry['weights']
+                threshold, weights = thresholds[key]
                 assert weights == entry['weights']
                 at_threshold = counts(scores, threshold)
                 results.append(dict(split=split, seed=seed, reference=arm, threshold=threshold,
                                     net=at_threshold['small']-(report['small']-ref['missed']),
                                     delta_fp=at_threshold['fp']-ref['fp']))
+                if heat:
+                    results[-1]['candidate'] = candidate
     return results
 
 
@@ -64,5 +76,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('val', type=Path)
     parser.add_argument('test', type=Path)
+    parser.add_argument('--heat', action='store_true', help='四组热图实验，按 P3 的误检数校准')
     args = parser.parse_args()
-    print(json.dumps(compare(args.val, args.test), indent=2))
+    print(json.dumps(compare(args.val, args.test, heat=args.heat), indent=2))

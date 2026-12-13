@@ -1,0 +1,177 @@
+"""逐图固定 P3 的裁片预算，比较四种复检热图。"""
+
+import argparse
+from contextlib import ExitStack
+import hashlib
+import json
+from pathlib import Path
+from time import perf_counter
+from uuid import uuid4
+
+import cv2
+import numpy as np
+import torch
+
+from experiments.combined.evaluate import summarize
+from experiments.crop_review.evaluate import fuse
+from experiments.p3_detail.evaluate import start_weight
+from experiments.window_shift.evaluate import coverage, paired_counts
+from experiments.window_shift.inference import Detector, HeatPredictor, class_heat
+from experiments.window_shift.placement import choose
+from reproduce.yolc.regions import cluster_windows
+from scripts.reproduce.sahi.evaluate_visdrone import ROOT, read_validation
+
+
+ARMS = ('p3', 'p2', 'maximum', 'mean')
+
+
+class DualPredictor(HeatPredictor):
+    def postprocess(self, preds, img, orig_imgs):
+        # FineDetect 按 P3、P4、P5、P2 排列，新增分支在最后。
+        output = preds[0] if isinstance(preds, (tuple, list)) else preds
+        rows, cols = img.shape[-2] // 4, img.shape[-1] // 4
+        count = rows * cols
+        if output.shape[-1] != count + count // 4 + count // 16 + count // 64:
+            raise ValueError('需要四尺度整图检测头')
+        self.p2 = class_heat(output[0, 4:, -count:], rows, cols, orig_imgs[0].shape)
+        return super().postprocess(preds, img, orig_imgs)
+
+
+class WholeDetector(Detector):
+    predictor_class = DualPredictor
+
+
+def select_heat(arm, p3, p2):
+    if arm == 'p3':
+        return p3
+    if arm == 'p2':
+        return p2
+    aligned = cv2.resize(p3, p2.shape[::-1], interpolation=cv2.INTER_LINEAR)
+    if arm == 'maximum':
+        return np.maximum(p2, aligned)
+    if arm == 'mean':
+        return (p2 + aligned) * 0.5
+    raise ValueError(arm)
+
+
+def match_budget(reference, proposals, width, height):
+    """按密集区排名套用基线宽高，缺少对应候选时保留该原位。"""
+    windows = []
+    for i, original in enumerate(reference):
+        if i >= len(proposals):
+            windows.append(original)
+            continue
+        left, top, right, bottom = proposals[i]
+        w, h = original[2] - original[0], original[3] - original[1]
+        x = max(0, min((left + right - w) // 2, width - w))
+        y = max(0, min((top + bottom - h) // 2, height - h))
+        windows.append((x, y, x + w, y + h))
+    return windows
+
+
+def predict(image, arm, whole, crop):
+    height, width = image.shape[:2]
+    boxes = whole.forward(image, capture=True)
+    maps = whole.model.predictor
+    heat = select_heat(arm, maps.heat, maps.p2)
+    reference = cluster_windows(maps.heat, width, height)
+    proposals = reference if arm == 'p3' else cluster_windows(heat, width, height)
+    initial = match_budget(reference, proposals, width, height)
+    windows = choose(initial, heat, width, height, 'protected_shift', coarse_boxes=boxes.cpu().numpy())
+    tiles = []
+    for left, top, right, bottom in windows:
+        local = crop.forward(image[top:bottom, left:right]).clone()
+        local[:, :4] += local.new_tensor([left, top, left, top])
+        tiles.append(local)
+    return fuse(boxes, windows, tiles, 'guided'), windows, len(proposals), heat
+
+
+def run(split, limit):
+    folder = Path(__file__).with_name('outputs') / f'heat-{split}-{uuid4().hex[:10]}'
+    folder.mkdir(parents=True)
+    print(folder, flush=True)
+    images, gt = read_validation(ROOT / 'data/visdrone', limit, split, rgb=False)
+    small = [a for a in gt.anns.values() if a['area'] <= 1024]
+    tiny = sum(min(a['bbox'][2:]) * 640 / max(images[a['image_id'] - 1].shape[:2]) < 8 for a in small)
+    report = dict(split=split, images=len(images), small=len(small), tiny=tiny, seeds=[],
+                  gpu=torch.cuda.get_device_name(), torch=torch.__version__, backend=type(gt).__module__)
+    for seed in (0, 1):
+        fine = ROOT / f'experiments/p3_detail/outputs/fine384/detail-s{seed}/weights/last.pt'
+        weights = [fine, start_weight(seed)]
+        whole, crop = WholeDetector(fine), Detector(weights[1])
+        if whole.model.model.model[-1].stride.tolist() != [8, 16, 32, 4]:
+            raise ValueError('检测尺度顺序不符')
+        paths = {arm: folder / f'{seed}-{arm}.jsonl' for arm in ARMS}
+        with ExitStack() as stack:
+            streams = {arm: stack.enter_context(path.open('w', encoding='utf8')) for arm, path in paths.items()}
+            for image in images[:5]:
+                for arm in ARMS:
+                    predict(image, arm, whole, crop)
+            for i, image in enumerate(images, 1):
+                offset = (i - 1) % len(ARMS)
+                budgets = set()
+                for arm in ARMS[offset:] + ARMS[:offset]:
+                    torch.cuda.synchronize()
+                    start = perf_counter()
+                    boxes, windows, proposed, heat = predict(image, arm, whole, crop)
+                    elapsed = (perf_counter() - start) * 1000
+                    budgets.add(tuple((r - l, b - t) for l, t, r, b in windows))
+                    row = dict(id=i, windows=windows, proposed=proposed, ms=elapsed, boxes=boxes.tolist(),
+                               peak=float(heat.max()), mean=float(heat.mean()), above=float((heat >= .1).mean()))
+                    print(json.dumps(row, separators=(',', ':')), file=streams[arm])
+                if len(budgets) != 1:
+                    raise ValueError(f'第 {i} 张图的窗口预算不同')
+                if i % 100 == 0:
+                    print(seed, i, flush=True)
+        arms = {}
+        for arm, path in paths.items():
+            metrics, hits, tiny_hits = summarize(path, gt, images)
+            if arm == 'p3':
+                baseline = hits
+            arms[arm] = dict(**metrics, missed=len(small) - len(hits), tiny_missed=tiny - len(tiny_hits),
+                             vs_p3=paired_counts(baseline, hits), **window_stats(path, gt, images))
+            print(seed, arm, arms[arm], flush=True)
+        digests = {}
+        for path in weights:
+            with path.open('rb') as stream:
+                digests[str(path.relative_to(ROOT))] = hashlib.file_digest(stream, 'sha256').hexdigest()
+        report['seeds'].append(dict(seed=seed, weights=digests, arms=arms))
+        (folder / 'summary.json').write_text(json.dumps(report, indent=2), encoding='utf8')
+
+
+def window_stats(path, gt, images):
+    # 评测时按标注中心落入同一个 16×10 网格的小目标数定义密集区，独立于选窗热图。
+    dense = dense_full = full = fallback = 0
+    scores = []
+    with path.open(encoding='utf8') as stream:
+        for line in stream:
+            row = json.loads(line)
+            i = row['id']
+            windows = row['windows']
+            fallback += max(0, len(windows) - row['proposed'])
+            scores.append([row['peak'], row['mean'], row['above']])
+            height, width = images[i - 1].shape[:2]
+            cells = {}
+            for obj in gt.imgToAnns[i]:
+                if obj['area'] <= 1024:
+                    x, y, w, h = obj['bbox']
+                    key = (int((x + w / 2) * 16 / width), int((y + h / 2) * 10 / height))
+                    cells.setdefault(key, []).append(obj)
+            for objects in cells.values():
+                count = sum(coverage(obj, windows) == 'full' for obj in objects)
+                full += count
+                if len(objects) >= 3:
+                    dense += len(objects)
+                    dense_full += count
+    return dict(full=full, dense=dense, dense_full=dense_full, fallback=fallback,
+                heat_means=np.mean(scores, axis=0).tolist())
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--split', choices=('val', 'test'), default='val')
+    parser.add_argument('--limit', type=int)
+    args = parser.parse_args()
+    if args.limit is not None and args.limit < 1:
+        parser.error('图像数应大于零')
+    run(args.split, args.limit)
