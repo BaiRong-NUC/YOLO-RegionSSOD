@@ -55,3 +55,17 @@ def test_shift_prices_heat_leaving_all_windows_even_without_coarse_detection():
     heat[7, 2] = .35
     assert choose(windows, heat, 16, 16, 'edge_cover') == [(3, 4, 11, 12)]
     assert choose(windows, heat, 16, 16, 'protected_shift', coarse_boxes=empty) == windows
+
+
+def test_reward_counts_new_boxes_once_and_respects_protection():
+    heat = np.zeros((16, 16))
+    window = (2, 4, 10, 12)
+    shifted = (3, 4, 11, 12)
+    new = np.array([[9, 7, 11, 9, .10, 0]])
+    # 热图同分时，新增完整覆盖能推动一扇窗右移，第二扇重复覆盖没有额外奖励。
+    pair = [window, window]
+    assert choose(pair, heat, 16, 16, 'protected_shift', coarse_boxes=new) == pair
+    assert choose(pair, heat, 16, 16, 'protected_shift', coarse_boxes=new, reward=1) == [window, shifted]
+    # 即使奖励很高，也不能牺牲原来完整覆盖的小框。
+    boxes = np.vstack([new, [2, 7, 4, 9, .5, 0]])
+    assert choose([window], heat, 16, 16, 'protected_shift', coarse_boxes=boxes, reward=100) == [window]

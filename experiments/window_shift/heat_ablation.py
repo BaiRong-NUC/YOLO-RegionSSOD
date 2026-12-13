@@ -70,7 +70,7 @@ def match_budget(reference, proposals, width, height):
     return windows
 
 
-def predict(image, arm, whole, crop):
+def predict(image, arm, whole, crop, *, reward=0.0):
     height, width = image.shape[:2]
     boxes = whole.forward(image, capture=True)
     maps = whole.model.predictor
@@ -81,7 +81,8 @@ def predict(image, arm, whole, crop):
     if arm not in ('p3', 'full_p2'):
         reference = cluster_windows(maps.heat, width, height)
         initial = match_budget(reference, proposals, width, height)
-    windows = choose(initial, heat, width, height, 'protected_shift', coarse_boxes=boxes.cpu().numpy())
+    windows = choose(initial, heat, width, height, 'protected_shift', coarse_boxes=boxes.cpu().numpy(),
+                     reward=reward)
     tiles = []
     for left, top, right, bottom in windows:
         local = crop.forward(image[top:bottom, left:right]).clone()
@@ -90,12 +91,23 @@ def predict(image, arm, whole, crop):
     return fuse(boxes, windows, tiles, 'guided'), windows, len(proposals), heat
 
 
-def run(split, limit, *, full_p2=False):
+def run(split, limit, *, full_p2=False, rewards=None):
     protocols = WINDOW_ARMS if full_p2 else ARMS
     prefix = 'windows' if full_p2 else 'heat'
+    if rewards:
+        # 奖励实验只改变全 P2 的平移评分，第一组始终是无奖励对照。
+        protocols = ('full_p2', *rewards)
+        prefix = 'reward'
+    else:
+        rewards = {}
     folder = Path(__file__).with_name('outputs') / f'{prefix}-{split}-{uuid4().hex[:10]}'
     folder.mkdir(parents=True)
     print(folder, flush=True)
+    def infer(image, arm):
+        if arm in rewards:
+            return predict(image, 'full_p2', whole, crop, reward=rewards[arm])
+        return predict(image, arm, whole, crop)
+
     images, gt = read_validation(ROOT / 'data/visdrone', limit, split, rgb=False)
     small = [a for a in gt.anns.values() if a['area'] <= 1024]
     tiny = sum(min(a['bbox'][2:]) * 640 / max(images[a['image_id'] - 1].shape[:2]) < 8 for a in small)
@@ -112,16 +124,16 @@ def run(split, limit, *, full_p2=False):
             streams = {arm: stack.enter_context(path.open('w', encoding='utf8')) for arm, path in paths.items()}
             for image in images[:5]:
                 for arm in protocols:
-                    predict(image, arm, whole, crop)
+                    infer(image, arm)
             for i, image in enumerate(images, 1):
                 offset = (i - 1) % len(protocols)
                 budgets = set()
                 for arm in protocols[offset:] + protocols[:offset]:
                     torch.cuda.synchronize()
                     start = perf_counter()
-                    boxes, windows, proposed, heat = predict(image, arm, whole, crop)
+                    boxes, windows, proposed, heat = infer(image, arm)
                     elapsed = (perf_counter() - start) * 1000
-                    if arm != 'full_p2':
+                    if arm != 'full_p2' or rewards:
                         budgets.add(tuple((r - l, b - t) for l, t, r, b in windows))
                     elif len(windows) != proposed or proposed > 2:
                         raise ValueError(f'第 {i} 张图全 P2 窗口数异常')
@@ -135,13 +147,16 @@ def run(split, limit, *, full_p2=False):
         arms = {}
         for arm, path in paths.items():
             metrics, hits, tiny_hits = summarize(path, gt, images)
-            if arm == 'p3':
+            if arm == protocols[0]:
                 baseline = hits
             if arm == 'p2':
                 mixed = hits
             arms[arm] = dict(**metrics, missed=len(small) - len(hits), tiny_missed=tiny - len(tiny_hits),
-                             vs_p3=paired_counts(baseline, hits), **window_stats(path, gt, images))
-            if arm == 'full_p2':
+                             **window_stats(path, gt, images))
+            arms[arm]['vs_' + protocols[0]] = paired_counts(baseline, hits)
+            if rewards:
+                arms[arm]['reward'] = rewards.get(arm, 0.0)
+            elif arm == 'full_p2':
                 arms[arm]['vs_mixed'] = paired_counts(mixed, hits)
             print(seed, arm, arms[arm], flush=True)
         digests = {}
@@ -150,6 +165,7 @@ def run(split, limit, *, full_p2=False):
                 digests[str(path.relative_to(ROOT))] = hashlib.file_digest(stream, 'sha256').hexdigest()
         report['seeds'].append(dict(seed=seed, weights=digests, arms=arms))
         (folder / 'summary.json').write_text(json.dumps(report, indent=2), encoding='utf8')
+    return report
 
 
 def window_stats(path, gt, images):

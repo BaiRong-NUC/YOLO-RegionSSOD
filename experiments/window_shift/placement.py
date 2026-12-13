@@ -1,4 +1,4 @@
-"""固定逐图裁片预算，用整图 P3 响应选择窗口落点。"""
+"""固定逐图裁片预算，用整图分类响应选择窗口落点。"""
 
 from itertools import product
 
@@ -32,7 +32,7 @@ def fully_covered(boxes, window):
     return (boxes[:, 0] >= l) & (boxes[:, 1] >= t) & (boxes[:, 2] <= r) & (boxes[:, 3] <= b)
 
 
-def choose(windows, heat, width, height, arm, seed=0, *, coarse_boxes=None):
+def choose(windows, heat, width, height, arm, seed=0, *, coarse_boxes=None, reward=0.0):
     if arm not in ARMS:
         raise ValueError(arm)
     if arm == 'guided' or not windows:
@@ -42,7 +42,7 @@ def choose(windows, heat, width, height, arm, seed=0, *, coarse_boxes=None):
         rng = np.random.default_rng(seed)
         return [group[rng.integers(len(group))] for group in options]
 
-    # 仅用去除补边后的 P3 网格中心。两种打分对重叠位置均只记一次。
+    # 仅用去除补边后的热图网格中心。两种打分对重叠位置均只记一次。
     rows, cols = heat.shape
     x = (np.arange(cols) + 0.5) * width / cols
     y = ((np.arange(rows) + 0.5) * height / rows)[:, None]
@@ -84,6 +84,9 @@ def choose(windows, heat, width, height, arm, seed=0, *, coarse_boxes=None):
             # 粗检可能漏框；对完全滑出所有裁片的热图响应再施加单位权重惩罚。
             new_area = np.logical_or.reduce([footprints[w] for w in combination])
             value -= np.sum(heat, where=original_area & ~new_area, dtype=np.float64)
+            if reward:
+                # 按整图预测框取并集，换窗接手和两窗重复覆盖都不重复奖励。
+                value += reward * np.count_nonzero(retained & ~original_boxes)
         return value
 
     # 原位排在首位；零响应或整组同分时优先保留原位。
