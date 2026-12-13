@@ -53,3 +53,19 @@ def test_full_p2_uses_only_its_own_windows(monkeypatch):
     _, windows, _, _ = heat_ablation.predict(image, 'full_p2', detector, detector)
     assert calls == [(8, 8)]
     assert windows == [(10, 20, 40, 60)]
+
+
+def test_fusion_preserves_unsupported_box_with_identical_windows(monkeypatch):
+    # 裁片漏掉窗内小框时，只有选择性融合会保留它，两组仍使用同一扇窗。
+    maps = SimpleNamespace(heat=np.zeros((4, 4)), p2=np.zeros((8, 8)))
+    monkeypatch.setattr(heat_ablation, 'cluster_windows', lambda *args: [(10, 20, 40, 60)])
+    box = torch.tensor([[20., 30., 25., 40., .5, 0.]])
+    detector = SimpleNamespace(model=SimpleNamespace(predictor=maps),
+                               forward=lambda image, capture=False: box if capture else box[:0])
+    image = np.zeros((100, 100, 3))
+    args = (image, 'full_p2', detector, detector)
+    direct, original, _, _ = heat_ablation.predict(*args, reward=2)
+    rescued, windows, _, _ = heat_ablation.predict(*args, reward=2, fusion='rescue')
+    assert windows == original
+    assert len(direct) == 0
+    np.testing.assert_array_equal(rescued, box.numpy())

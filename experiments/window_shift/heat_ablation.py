@@ -70,7 +70,7 @@ def match_budget(reference, proposals, width, height):
     return windows
 
 
-def predict(image, arm, whole, crop, *, reward=0.0):
+def predict(image, arm, whole, crop, *, reward=0.0, fusion='guided'):
     height, width = image.shape[:2]
     boxes = whole.forward(image, capture=True)
     maps = whole.model.predictor
@@ -88,11 +88,11 @@ def predict(image, arm, whole, crop, *, reward=0.0):
         local = crop.forward(image[top:bottom, left:right]).clone()
         local[:, :4] += local.new_tensor([left, top, left, top])
         tiles.append(local)
-    return fuse(boxes, windows, tiles, 'guided'), windows, len(proposals), heat
+    return fuse(boxes, windows, tiles, fusion), windows, len(proposals), heat
 
 
-def run(split, limit, *, full_p2=False, rewards=None, compare_crops=False):
-    if sum(map(bool, (full_p2, rewards, compare_crops))) > 1:
+def run(split, limit, *, full_p2=False, rewards=None, compare_crops=False, compare_fusion=False):
+    if sum(map(bool, (full_p2, rewards, compare_crops, compare_fusion))) > 1:
         raise ValueError('一次只能选择一种对照实验')
     protocols = WINDOW_ARMS if full_p2 else ARMS
     prefix = 'windows' if full_p2 else 'heat'
@@ -102,9 +102,10 @@ def run(split, limit, *, full_p2=False, rewards=None, compare_crops=False):
         prefix = 'reward'
     else:
         rewards = {}
-    if compare_crops:
-        protocols = ('original_crop', 'fine_crop')
-        prefix = 'crop_head'
+    if compare_crops or compare_fusion:
+        # 两项消融都固定全 P2 选窗和覆盖奖励，融合实验两组均用原版复检。
+        protocols = ('guided', 'rescue') if compare_fusion else ('original_crop', 'fine_crop')
+        prefix = 'fusion' if compare_fusion else 'crop_head'
         rewards = dict.fromkeys(protocols, 2.0)
     folder = Path(__file__).with_name('outputs') / f'{prefix}-{split}-{uuid4().hex[:10]}'
     folder.mkdir(parents=True)
@@ -126,7 +127,8 @@ def run(split, limit, *, full_p2=False, rewards=None, compare_crops=False):
 
         def infer(image, arm):
             selection = 'full_p2' if arm in rewards else arm
-            return predict(image, selection, whole, crops[arm], reward=rewards.get(arm, 0.0))
+            fusion = arm if compare_fusion else 'guided'
+            return predict(image, selection, whole, crops[arm], reward=rewards.get(arm, 0.0), fusion=fusion)
 
         if whole.model.model.model[-1].stride.tolist() != [8, 16, 32, 4]:
             raise ValueError('检测尺度顺序不符')
@@ -144,7 +146,7 @@ def run(split, limit, *, full_p2=False, rewards=None, compare_crops=False):
                     start = perf_counter()
                     boxes, windows, proposed, heat = infer(image, arm)
                     elapsed = (perf_counter() - start) * 1000
-                    if compare_crops:
+                    if compare_crops or compare_fusion:
                         # 同一张图必须在完全相同的原图坐标裁片。
                         budgets.add(tuple(windows))
                     elif arm != 'full_p2' or rewards:
@@ -220,7 +222,9 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--full-p2', action='store_true', help='同时评测原 P3、混合与全 P2 选窗')
     mode.add_argument('--compare-crops', action='store_true', help='固定全 P2 选窗与每框 2 分奖励，对照裁片模型')
+    mode.add_argument('--compare-fusion', action='store_true', help='固定原版复检，对照区域替换和选择性保留')
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error('图像数应大于零')
-    run(args.split, args.limit, full_p2=args.full_p2, compare_crops=args.compare_crops)
+    run(args.split, args.limit, full_p2=args.full_p2, compare_crops=args.compare_crops,
+        compare_fusion=args.compare_fusion)

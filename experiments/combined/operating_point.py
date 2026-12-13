@@ -45,7 +45,9 @@ def compare(val, test, *, heat=False):
         for entry in report['seeds']:
             seed, arms = entry['seed'], entry['arms']
             # 改进裁片模型对齐原裁片模型；全 P2 选窗分别对齐混合方案和原 P3。
-            if heat and 'fine_crop' in arms:
+            if heat and 'rescue' in arms:
+                pairs = [('guided', 'rescue')]
+            elif heat and 'fine_crop' in arms:
                 pairs = [('original_crop', 'fine_crop')]
             elif heat and 'full_p2' in arms:
                 pairs = [('p2', 'full_p2'), ('p3', 'full_p2')]
