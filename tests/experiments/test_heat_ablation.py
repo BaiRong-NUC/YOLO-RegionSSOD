@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import torch
 from ultralytics.models.yolo.detect import DetectionPredictor
 
@@ -19,6 +20,13 @@ def test_fine_head_heat_order_and_padding(monkeypatch):
     predictor.postprocess((scores,), torch.zeros(1, 3, 32, 32), [np.zeros((16, 32, 3))])
     np.testing.assert_array_equal(predictor.heat, np.arange(4, 12).reshape(2, 4))
     np.testing.assert_array_equal(predictor.p2, np.arange(16, 48).reshape(4, 8))
+    # 裁片必须来自三尺度预测，也不能覆盖整图的两张热图。
+    predictor.capture = False
+    predictor.postprocess((scores[..., :21],), torch.zeros(1, 3, 32, 32), [np.zeros((32, 32, 3))])
+    np.testing.assert_array_equal(predictor.heat, np.arange(4, 12).reshape(2, 4))
+    np.testing.assert_array_equal(predictor.p2, np.arange(16, 48).reshape(4, 8))
+    with pytest.raises(ValueError, match='共享裁片'):
+        predictor.postprocess((scores,), torch.zeros(1, 3, 32, 32), [np.zeros((32, 32, 3))])
 
 
 def test_heat_interpolation_and_fusion():

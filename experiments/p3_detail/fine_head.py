@@ -1,17 +1,43 @@
 """在 YOLO11s 第 23 层增设步长 4 的检测分支，复用原三层的解码与 NMS。"""
 
-from copy import deepcopy
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import copy, deepcopy
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 from ultralytics.nn.modules import Detect
 
+_crop_view = ContextVar('crop_view', default=None)
+
 
 class FineDetect(Detect):
     coarse_grid = False
 
+    def crop_view(self):
+        # 浅拷贝共享所有卷积参数。两路的 P3 尺寸相同，解码锚点缓存必须分开。
+        view = copy(self)
+        view.nl = 3
+        view.stride = self.stride[:3]
+        view.shape = None
+        return view
+
+    @contextmanager
+    def use_crop(self, view):
+        if self.training or view.cv2 is not self.cv2:
+            raise ValueError('裁片只允许使用当前推理模型的三尺度分支')
+        token = _crop_view.set((self, view))
+        try:
+            yield
+        finally:
+            _crop_view.reset(token)
+
     def forward(self, features):
+        active = _crop_view.get()
+        if active is not None and active[0] is self:
+            # 在投影和上采样之前切换，跳过整个 P2 分支。
+            return Detect.forward(active[1], features[:3])
         p3, p4, p5, p2 = features
         if self.coarse_grid:
             # 第三组在原步长 8 上增设同参数支路，控制新增训练标注和容量。

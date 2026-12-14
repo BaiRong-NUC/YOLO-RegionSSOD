@@ -32,7 +32,12 @@ class DualPredictor(HeatPredictor):
         output = preds[0] if isinstance(preds, (tuple, list)) else preds
         rows, cols = img.shape[-2] // 4, img.shape[-1] // 4
         count = rows * cols
-        if output.shape[-1] != count + count // 4 + count // 16 + count // 64:
+        original_count = count // 4 + count // 16 + count // 64
+        if not self.capture:
+            if output.shape[-1] != original_count:
+                raise ValueError('共享裁片必须只输出 P3、P4、P5')
+            return super().postprocess(preds, img, orig_imgs)
+        if output.shape[-1] != count + original_count:
             raise ValueError('需要四尺度整图检测头')
         self.p2 = class_heat(output[0, 4:, -count:], rows, cols, orig_imgs[0].shape)
         return super().postprocess(preds, img, orig_imgs)
@@ -40,6 +45,22 @@ class DualPredictor(HeatPredictor):
 
 class WholeDetector(Detector):
     predictor_class = DualPredictor
+
+
+class SharedCrop:
+    """整图首次前向完成设备迁移和卷积融合后，复用同一模型进行裁片推理。"""
+
+    def __init__(self, whole):
+        self.whole = whole
+        self.view = None
+
+    def forward(self, image):
+        # AutoBackend 会复制并融合原模型，开关必须作用于实际执行前向的检测头。
+        head = self.whole.model.predictor.model.model.model[-1]
+        if self.view is None:
+            self.view = head.crop_view()
+        with head.use_crop(self.view):
+            return self.whole.forward(image, capture=False)
 
 
 def select_heat(arm, p3, p2):
@@ -91,8 +112,9 @@ def predict(image, arm, whole, crop, *, reward=0.0, fusion='guided'):
     return fuse(boxes, windows, tiles, fusion), windows, len(proposals), heat
 
 
-def run(split, limit, *, full_p2=False, rewards=None, compare_crops=False, compare_fusion=False):
-    if sum(map(bool, (full_p2, rewards, compare_crops, compare_fusion))) > 1:
+def run(split, limit, *, full_p2=False, rewards=None, compare_crops=False, compare_fusion=False,
+        shared=False, compare_shared=False):
+    if sum(map(bool, (full_p2, rewards, compare_crops, compare_fusion, shared, compare_shared))) > 1:
         raise ValueError('一次只能选择一种对照实验')
     protocols = WINDOW_ARMS if full_p2 else ARMS
     prefix = 'windows' if full_p2 else 'heat'
@@ -107,6 +129,10 @@ def run(split, limit, *, full_p2=False, rewards=None, compare_crops=False, compa
         protocols = ('guided', 'rescue') if compare_fusion else ('original_crop', 'fine_crop')
         prefix = 'fusion' if compare_fusion else 'crop_head'
         rewards = dict.fromkeys(protocols, 2.0)
+    if shared or compare_shared:
+        protocols = ('separate', 'shared') if compare_shared else ('shared',)
+        prefix = 'sharing' if compare_shared else 'shared'
+        rewards = dict.fromkeys(protocols, 2.0)
     folder = Path(__file__).with_name('outputs') / f'{prefix}-{split}-{uuid4().hex[:10]}'
     folder.mkdir(parents=True)
     print(folder, flush=True)
@@ -118,10 +144,14 @@ def run(split, limit, *, full_p2=False, rewards=None, compare_crops=False, compa
                   gpu=torch.cuda.get_device_name(), torch=torch.__version__, backend=type(gt).__module__)
     for seed in (0, 1):
         fine = ROOT / f'experiments/p3_detail/outputs/fine384/detail-s{seed}/weights/last.pt'
-        weights = [fine, start_weight(seed)]
-        whole, crop = WholeDetector(fine), Detector(weights[1])
-        # 复检只读检测框。单独实例化同权重检测器，避免裁片推理覆盖整图热图。
-        crops = dict.fromkeys(protocols, crop)
+        weights = [fine]
+        whole = WholeDetector(fine)
+        crops = {}
+        if not shared:
+            weights.append(start_weight(seed))
+            crops = dict.fromkeys(protocols, Detector(weights[1]))
+        if shared or compare_shared:
+            crops['shared'] = SharedCrop(whole)
         if compare_crops:
             crops['fine_crop'] = Detector(fine)
 
@@ -141,12 +171,18 @@ def run(split, limit, *, full_p2=False, rewards=None, compare_crops=False, compa
             for i, image in enumerate(images, 1):
                 offset = (i - 1) % len(protocols)
                 budgets = set()
+                reference_boxes = None
                 for arm in protocols[offset:] + protocols[:offset]:
                     torch.cuda.synchronize()
                     start = perf_counter()
                     boxes, windows, proposed, heat = infer(image, arm)
                     elapsed = (perf_counter() - start) * 1000
-                    if compare_crops or compare_fusion:
+                    if compare_shared:
+                        # 复用冻结层应逐框一致，核对放在计时区间之外。
+                        if reference_boxes is not None and not np.array_equal(reference_boxes, boxes):
+                            raise ValueError(f'第 {i} 张图共享权重前后的输出不一致')
+                        reference_boxes = boxes
+                    if compare_crops or compare_fusion or compare_shared:
                         # 同一张图必须在完全相同的原图坐标裁片。
                         budgets.add(tuple(windows))
                     elif arm != 'full_p2' or rewards:
@@ -223,8 +259,10 @@ if __name__ == '__main__':
     mode.add_argument('--full-p2', action='store_true', help='同时评测原 P3、混合与全 P2 选窗')
     mode.add_argument('--compare-crops', action='store_true', help='固定全 P2 选窗与每框 2 分奖励，对照裁片模型')
     mode.add_argument('--compare-fusion', action='store_true', help='固定原版复检，对照区域替换和选择性保留')
+    mode.add_argument('--shared', action='store_true', help='仅加载四尺度权重，裁片跳过 P2')
+    mode.add_argument('--compare-shared', action='store_true', help='逐图对照独立权重与共享权重复检')
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error('图像数应大于零')
     run(args.split, args.limit, full_p2=args.full_p2, compare_crops=args.compare_crops,
-        compare_fusion=args.compare_fusion)
+        compare_fusion=args.compare_fusion, shared=args.shared, compare_shared=args.compare_shared)

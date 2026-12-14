@@ -18,6 +18,27 @@ from experiments.p3_detail.spatial_sampling import attention_sample, restore_box
 from experiments.window_shift.evaluate import match_objects
 
 
+def test_shared_crop_skips_p2_and_preserves_whole_decode_cache():
+    model = DetectionModel('yolo11s.yaml', nc=10, verbose=False).eval()
+    image = torch.rand(1, 3, 96, 128)
+    with torch.no_grad():
+        original = model(image)[0]
+        install_fine_head(model, False).eval()
+        head = model.model[-1]
+        whole = model(image)[0]
+        view = head.crop_view()
+        assert view.cv2 is head.cv2 and view.cv3 is head.cv3
+        # 相同输入大小下反复切换，确保裁片既跳过投影也不污染整图锚点。
+        calls = []
+        with head.detail.register_forward_hook(lambda *args: calls.append(1)):
+            with head.use_crop(view):
+                for _ in range(2):
+                    torch.testing.assert_close(model(image)[0], original, rtol=0, atol=0)
+            assert not calls
+            torch.testing.assert_close(model(image)[0], whole, rtol=0, atol=0)
+            assert calls == [1]
+
+
 @pytest.mark.parametrize('pooled,coarse,stride', [(False, False, 4), (True, False, 4), (False, True, 8)])
 def test_extra_head_preserves_existing_boxes(pooled, coarse, stride):
     base = DetectionModel('yolo11s.yaml', nc=10, verbose=False).eval()
