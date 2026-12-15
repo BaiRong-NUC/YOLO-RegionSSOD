@@ -16,14 +16,14 @@ from reproduce.frfdet.config import ARMS, LOCAL, architecture
 from experiments.window_shift.evaluate import match_objects
 
 
-def average_precision(truth, detections):
+def average_precision(truth, detections, max_det=300):
     from pycocotools.cocoeval import COCOeval
 
     # 取同一张精度张量里的十类均值、第一类行人以及各面积段。
     if not detections:
         return dict(AP=0., AP50=0., pedestrian=0., AP_small=0., AP_medium=0., AP_large=0.)
     evaluator = COCOeval(truth, truth.loadRes(detections), 'bbox')
-    evaluator.params.maxDets = [1, 10, 300]
+    evaluator.params.maxDets = [1, 10, max_det]
     evaluator.evaluate()
     evaluator.accumulate()
     precision = evaluator.eval['precision']

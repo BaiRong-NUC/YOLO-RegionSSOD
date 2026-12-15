@@ -38,7 +38,11 @@ class FineDetect(Detect):
         if active is not None and active[0] is self:
             # 在投影和上采样之前切换，跳过整个 P2 分支。
             return Detect.forward(active[1], features[:3])
-        p3, p4, p5, p2 = features
+        return super().forward([*features[:3], self.fine_features(features)])
+
+    def fine_features(self, features):
+        # 仅整图构造第四路特征，裁片在进入此处前已返回。
+        p3, _, _, p2 = features
         if self.coarse_grid:
             # 第三组在原步长 8 上增设同参数支路，控制新增训练标注和容量。
             p2 = F.avg_pool2d(p2, 2)
@@ -46,7 +50,7 @@ class FineDetect(Detect):
             # 对照保留相同通道、投影和预测位置，只消去每个 2×2 单元内部的位置差异。
             p2 = F.interpolate(F.avg_pool2d(p2, 2), size=p2.shape[-2:], mode='nearest')
         fine = F.interpolate(p3, size=p2.shape[-2:], mode='bilinear', align_corners=False)
-        return super().forward([p3, p4, p5, fine + self.detail(p2)])
+        return fine + self.detail(p2)
 
 
 def install_fine_head(model, pool_detail, coarse_grid=False):
