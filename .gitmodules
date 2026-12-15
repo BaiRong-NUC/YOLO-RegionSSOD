@@ -37,3 +37,6 @@
 [submodule "reproduce/asanms/upstream"]
 	path = reproduce/asanms/upstream
 	url = https://github.com/JOU-UIP/ASA-NMS.git
+[submodule "reproduce/frfdet/upstream"]
+	path = reproduce/frfdet/upstream
+	url = https://github.com/HZAI-ZJNU/FRFDet.git

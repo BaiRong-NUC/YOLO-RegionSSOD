@@ -6,6 +6,7 @@
 
 | 实现 | 本机配对结论 | 复现卡 |
 |---|---|---|
+| [FRFDet](frfdet/) · [作者源码](frfdet/upstream/) | 64 图、30 轮五组初筛。完整 FRFDet-S 相对 YOLO11s 的 val 总体 AP 低 0.369 / 0.354 点。仅 IBS-D 在两划分两种子的小目标 AP 均升，test-dev 高 0.115 / 0.176 点，每图多用 1.36 / 2.63 ms。全量待测 | [双种子指标与结构图](../docs/reproduce/frfdet/) |
 | [SCAHI 作者融合](scahi/upstream/) | 相同视图，F2 优于 F0，两份权重小目标 AP 都升 | [SCAHI](../docs/reproduce/scahi/) |
 | [DAASD 密度分档](daasd/) | 相对固定切片小目标 AP 均升，整体更慢 | [DAASD](../docs/reproduce/daasd/) |
 | [ASAHI 分辨率网格](asahi/) | 相对固定块小目标 AP 均升，速度方向不一 | [ASAHI](../docs/reproduce/asahi/) |

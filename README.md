@@ -1,5 +1,7 @@
 # 航拍目标检测论文复现
 
+[FRFDet-S 五组独立训练初筛](docs/reproduce/frfdet/)在 64 图、30 轮、双种子下，完整模型相对同训 YOLO11s 的 val 总体 AP 低 0.369 / 0.354 点。仅 IBS-D 在 val 和 test-dev 的小目标 AP 均提高，test-dev 高 0.115 / 0.176 点，每图多用 1.36 / 2.63 ms。全量训练待验证。[五组指标表](docs/reproduce/frfdet/test-dev-comparison.svg)
+
 [整图与复检共享权重](experiments/window_shift/SHARED.md)后，所需参数从 19.032 M 降到 9.600 M。VisDrone DET test-dev 两份权重逐图输出完全一致，共享版每图耗时分别变化 +0.214 / −0.497 ms。
 
 [选择性融合对照](experiments/window_shift/FUSION.md)固定全 P2 选窗与原版复检，test-dev 相对区域替换少漏 308 / 337 个小目标，误检多 3,961 / 3,836 个，小目标 AP 降低 0.078 / 0.151 点。主方案继续采用区域替换。

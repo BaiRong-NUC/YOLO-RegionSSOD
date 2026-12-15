@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1430" viewBox="0 0 1400 1430" role="img">
+<title>YOLO11s · VisDrone 整图检测路径</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10" fill="#547685"/></marker></defs>
+<rect width="1400" height="1430" fill="white"/><g font-family="Microsoft YaHei, sans-serif">
+<text x="47" y="51" font-size="38" fill="#09557e">YOLO11s</text>
+<text x="360" y="50" font-size="24" fill="#09557e">论文基线 · 常规采样和拼接</text>
+<text x="1050" y="50" font-size="20" fill="#09557e">VisDrone  /  十类水平框</text>
+<rect x="38" y="65" width="1324" height="1322" rx="17" fill="#ededed" stroke="#c8ced1"/><path d="M446 65V1387 M446 239H1362 M446 827H1362 M38 353H446" fill="none" stroke="#a8b4ba"/>
+<text x="54" y="104" font-size="24" fill="#09557e">Backbone · ① 下采样</text>
+<text x="462" y="104" font-size="24" fill="#09557e">Neck / Head · 三尺度预测</text>
+<path d="M80 297l18 -19h165l-18 19z" fill="white" stroke="#478db9"/>
+<text x="98" y="293" font-size="15" fill="#09557e">P3  80 × 80  层 4</text>
+<path d="M260 285H365V179H483" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M112 243l18 -19h165l-18 19z" fill="white" stroke="#478db9"/>
+<text x="130" y="239" font-size="15" fill="#09557e">P4  40 × 40  层 6</text>
+<path d="M292 231H386V170H483" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M144 189l18 -19h165l-18 19z" fill="white" stroke="#478db9"/>
+<text x="162" y="185" font-size="15" fill="#09557e">P5  20 × 20  层 10</text>
+<path d="M324 177H407V161H483" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="485" y="130" width="234" height="80" rx="6" fill="#f6cba6" stroke="#9cabb2"/>
+<text x="500" y="161" font-size="21" fill="#09557e">② 上采样</text>
+<text x="500" y="189" font-size="17" fill="#09557e">最近邻插值</text>
+<rect x="780" y="130" width="246" height="80" rx="6" fill="#bae3dc" stroke="#9cabb2"/>
+<text x="795" y="161" font-size="21" fill="#09557e">③ 融合与 ① 下采样</text>
+<text x="795" y="189" font-size="17" fill="#09557e">Concat 与 C3k2</text>
+<rect x="1095" y="130" width="230" height="80" rx="6" fill="#cfdaeb" stroke="#9cabb2"/>
+<text x="1110" y="161" font-size="21" fill="#09557e">Detect · 第 23 层</text>
+<text x="1110" y="189" font-size="17" fill="#09557e">16、19、22 层输入</text>
+<path d="M719 170H778" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1026 170H1093" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="54" y="394" font-size="24" fill="#09557e">整图检测路径</text>
+<rect x="75" y="423" width="326" height="80" rx="6" fill="#d4e4f1" stroke="#9cabb2"/>
+<text x="90" y="454" font-size="21" fill="#09557e">VisDrone 整图输入</text>
+<text x="90" y="482" font-size="17" fill="#09557e">等比缩放并补边至 640 × 640</text>
+<path d="M238 503v48" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="75" y="553" width="326" height="80" rx="6" fill="#ffe5a0" stroke="#9cabb2"/>
+<text x="90" y="584" font-size="21" fill="#09557e">① 步长 2 卷积</text>
+<text x="90" y="612" font-size="17" fill="#09557e">逐级提取 P3、P4、P5 特征</text>
+<path d="M238 633v48" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="75" y="683" width="326" height="80" rx="6" fill="#f6cba6" stroke="#9cabb2"/>
+<text x="90" y="714" font-size="21" fill="#09557e">② 最近邻插值</text>
+<text x="90" y="742" font-size="17" fill="#09557e">自顶向下逐级放大两次</text>
+<path d="M238 763v48" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="75" y="813" width="326" height="80" rx="6" fill="#bae3dc" stroke="#9cabb2"/>
+<text x="90" y="844" font-size="21" fill="#09557e">③ Concat</text>
+<text x="90" y="872" font-size="17" fill="#09557e">上下行各融合两次，① 回落两级</text>
+<path d="M238 893v48" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="75" y="943" width="326" height="80" rx="6" fill="#d4e4f1" stroke="#9cabb2"/>
+<text x="90" y="974" font-size="21" fill="#09557e">三尺度检测头</text>
+<text x="90" y="1002" font-size="17" fill="#09557e">步长 8、16、32，共 8,400 个位置</text>
+<path d="M238 1023v48" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="75" y="1073" width="326" height="80" rx="6" fill="#d4e4f1" stroke="#9cabb2"/>
+<text x="90" y="1104" font-size="21" fill="#09557e">解码与去重</text>
+<text x="90" y="1132" font-size="17" fill="#09557e">置信度 ≥ 0.001，类内 NMS 0.7</text>
+<path d="M238 1153v48" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="75" y="1203" width="326" height="80" rx="6" fill="#d4e4f1" stroke="#9cabb2"/>
+<text x="90" y="1234" font-size="21" fill="#09557e">映射回原图</text>
+<text x="90" y="1262" font-size="17" fill="#09557e">每图最多保留 300 个水平框</text>
+<text x="469" y="289" font-size="25" fill="#09557e">改动位置与论文证据</text>
+<rect x="481" y="337" width="839" height="80" rx="6" fill="#ffe5a0" stroke="#9cabb2"/>
+<text x="496" y="368" font-size="21" fill="#09557e">① 下采样 · 层 0、1、3、5、7、17、20</text>
+<text x="496" y="396" font-size="17" fill="#09557e">3 × 3 卷积以步长 2 采样。微小目标在连续缩小后可用的位置减少。</text>
+<path d="M401 593H438V377H479" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="481" y="474" width="839" height="80" rx="6" fill="#f6cba6" stroke="#9cabb2"/>
+<text x="496" y="505" font-size="21" fill="#09557e">② 上采样 · 层 11、14</text>
+<text x="496" y="533" font-size="17" fill="#09557e">最近邻插值复制相邻位置的值，目标局部的细节依赖浅层补充。</text>
+<path d="M401 723H426V514H479" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="481" y="611" width="839" height="80" rx="6" fill="#bae3dc" stroke="#9cabb2"/>
+<text x="496" y="642" font-size="21" fill="#09557e">③ 双向融合 · 层 12、15、18、21</text>
+<text x="496" y="670" font-size="17" fill="#09557e">按通道拼接两路特征，交给后续 C3k2 处理。背景纹理也会进入融合。</text>
+<path d="M401 853H414V651H479" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="481" y="752" font-size="18" fill="#09557e">表 I · VisDrone val，作者 S 档总体 AP 为 23.4 → 26.1，计算量 10.7 → 15.7 G。</text>
+<text x="481" y="790" font-size="18" fill="#09557e">表 V · T 档单项 AP 增量依次为 +1.4、+0.7、+0.9 点。本机另测 S 档。</text>
+<text x="469" y="878" font-size="25" fill="#09557e">训练监督与输出</text>
+<rect x="481" y="911" width="839" height="80" rx="6" fill="#d8d1ea" stroke="#9cabb2"/>
+<text x="496" y="942" font-size="21" fill="#09557e">十类水平框监督 → 第 23 层</text>
+<text x="496" y="970" font-size="17" fill="#09557e">任务对齐分配正样本，分类使用 BCE，框回归使用 CIoU 和 DFL。</text>
+<path d="M481 951H403" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="481" y="1071" width="839" height="80" rx="6" fill="#c2e4be" stroke="#9cabb2"/>
+<text x="496" y="1102" font-size="21" fill="#09557e">整图水平框</text>
+<text x="496" y="1130" font-size="17" fill="#09557e">原图坐标、类别和置信度。每张图只前向一次。</text>
+<path d="M401 1243H440V1111H479" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M899 1151V1218" fill="none" stroke="#547685" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="481" y="1220" width="839" height="80" rx="6" fill="#ffe5a0" stroke="#9cabb2"/>
+<text x="496" y="1251" font-size="21" fill="#09557e">同机配对评测</text>
+<text x="496" y="1279" font-size="17" fill="#09557e">固定权重，在 val 与 test-dev 按原图面积统计小目标 AP，并测量单图延迟。</text>
+</g></svg>
