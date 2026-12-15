@@ -11,7 +11,11 @@ from experiments.p3_detail.fine_head import FineDetect
 from reproduce.frfdet.config import AUTHOR
 
 OUTPUT = Path(__file__).resolve().parents[1] / 'outputs/frf'
+STAGE2 = OUTPUT / 'stage2'
+MILESTONES = (4, 10, 20, 30)
 ARMS = ('1', '2', '3', '12', '13', '23', '123')
+REPLACE = 'replace'
+STAGE2_ARMS = ('shared', *ARMS, REPLACE)
 
 
 def load_source(name, path):
@@ -48,6 +52,9 @@ class SharedFineDetect(FineDetect):
         if '1' in self.extra:
             shallow = shallow + self.extra['1'](features[4])
         detail = self.detail(shallow)
+        if REPLACE in self.extra:
+            # P3 只经 IBS-U 放大，仍与第 2 层投影相加。
+            return self.extra[REPLACE](p3) + detail
         fine = F.interpolate(p3, scale_factor=2, mode='bilinear', align_corners=False)
         if '2' in self.extra:
             # 保留已有插值路径，用可学习的残差补充放大细节。
@@ -58,7 +65,7 @@ class SharedFineDetect(FineDetect):
 
 
 def install(model, arm):
-    if arm not in ARMS:
+    if arm not in (*ARMS, REPLACE):
         raise ValueError(arm)
     head = model.model[-1]
     head.__class__ = SharedFineDetect
@@ -67,8 +74,8 @@ def install(model, arm):
         head.f = [*head.f, 0]
         model.save = sorted(set(model.save) | {0})
         head.extra['1'] = ops.IBS_D(32, head.detail.in_channels)
-    if '2' in arm:
-        head.extra['2'] = ops.IBS_U(128, 128, 2)
+    if '2' in arm or arm == REPLACE:
+        head.extra[REPLACE if arm == REPLACE else '2'] = ops.IBS_U(128, 128, 2)
     if '3' in arm:
         head.extra['3'] = ops.SFRCFMul([128, 128], [3, 3])
     return model

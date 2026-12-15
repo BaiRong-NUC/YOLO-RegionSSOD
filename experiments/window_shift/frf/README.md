@@ -1,4 +1,26 @@
-# 共享权重 P2 分支的七种组合
+# 共享权重 P2 分支的七种组合与纯 IBS-U
+
+## 第二阶段 · 384 张训练图 × 30 轮
+
+| [原方案 · 双线性插值](figures/shared.svg) | [② · 双线性插值 + IBS-U](figures/2.svg) | [纯 IBS-U 替换](figures/replace.svg) |
+|---|---|---|
+| ![原方案](figures/shared.svg) | ![并联放大](figures/2.svg) | ![仅经 IBS-U 放大](figures/replace.svg) |
+
+纯替换组只在第 16 层 P3 到第 23 层 P2 之间使用 IBS-U。作者算子将 80×80×128 的通道重排到 160×160×32，再经卷积输出 160×160×128，与第 2 层的 1×1 投影相加。② 组额外加上双线性放大的 P3。两组参数量相同，THOP 未计函数式插值和逐元素加法，每张原图的总计算量还受实际复检窗口数影响。
+
+原共享方案、[七种组合](#模块位置)与纯替换各用两份起点，沿用下文的配对协议，重新训练 30 轮。每轮在 32 张图上快速检查，第 4、10、20、30 轮另取 EMA 在全部 548 张 val 上走完整选窗复检流程。固定第 30 轮评测 test-dev。同一起点的九个模型逐图轮换计时顺序。YOLO11s 和 YOLC 使用下文同机历史记录。第二阶段按 30 轮衰减学习率，第 4 轮的学习率为 0.0004505，第一阶段末轮为 0.00012875，两个第 4 轮需要区分。
+
+在下文相同环境中运行，结果写入 `experiments/window_shift/outputs/frf/stage2/`。
+
+```powershell
+python -B -m experiments.window_shift.frf.train --stage2
+python -B -m experiments.window_shift.frf.evaluate --stage2
+python -B -m experiments.window_shift.frf.curves
+python -B -m experiments.window_shift.frf.table --stage2
+python -B -m experiments.window_shift.frf.diagram
+```
+
+## 第一阶段 · 384 张训练图 × 4 轮
 
 [十种方法高清对比表](figures/comparison.svg) · [原共享方案](../SHARED.md) · [FRFDet 原文、作者实现与复现记录](../../../docs/reproduce/frfdet/README.md)
 

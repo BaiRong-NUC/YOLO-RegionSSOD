@@ -3,7 +3,7 @@
 from html import escape
 from pathlib import Path
 
-from experiments.window_shift.frf.head import ARMS
+from experiments.window_shift.frf.head import ARMS, REPLACE
 
 FIGURES = Path(__file__).with_name('figures')
 COLORS = {'1': ('#ffedd4', '#ac4c07'), '2': ('#e9e4ff', '#5934af'), '3': ('#ffe2ea', '#aa2149')}
@@ -11,7 +11,8 @@ LABELS = {'1': '① IBS-D', '2': '② IBS-U', '3': '③ SFRCFMul'}
 
 
 def diagram(arm):
-    title = '共享权重 · ' + (' + '.join(LABELS[key] for key in arm) or '原方案')
+    variant = '纯 IBS-U 放大 P3' if arm == REPLACE else ' + '.join(LABELS[key] for key in arm)
+    title = '共享权重 · ' + (variant or '原方案')
     parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1210" viewBox="0 0 2400 1210">',
              f'<title>{title}</title>', '<rect width="2400" height="1210" fill="white"/>',
              '<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" '
@@ -60,7 +61,10 @@ def diagram(arm):
     box(1025, 280, 200, '1×1 投影', '零初始化', 'p2')
     edge('1125 280H1175')
     # P3 上采样与 P2 融合。作者融合模块拼接两路后按通道拆分相加。
-    box(690, 450, 240, '双线性插值 ×2', key='p2')
+    if arm == REPLACE:
+        box(690, 450, 240, 'IBS-U ×2', '80² → 160² · 128 通道', '2')
+    else:
+        box(690, 450, 240, '双线性插值 ×2', key='p2')
     edge('460 585V450H570')
     if '2' in arm:
         edge('460 520H565', '2')
@@ -134,5 +138,5 @@ def diagram(arm):
 
 if __name__ == '__main__':
     FIGURES.mkdir(exist_ok=True)
-    for combination in ('', *ARMS):
+    for combination in ('', *ARMS, REPLACE):
         (FIGURES / f'{combination or "shared"}.svg').write_text(diagram(combination), encoding='utf8')
