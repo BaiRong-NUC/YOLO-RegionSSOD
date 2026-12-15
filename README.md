@@ -2,7 +2,7 @@
 
 [FRFDet-S 五组独立训练初筛](docs/reproduce/frfdet/)在 64 图、30 轮、双种子下，完整模型相对同训 YOLO11s 的 val 总体 AP 低 0.369 / 0.354 点。仅 IBS-D 在 val 和 test-dev 的小目标 AP 均提高，test-dev 高 0.115 / 0.176 点，每图多用 1.36 / 2.63 ms。全量训练待验证。[五组指标表](docs/reproduce/frfdet/test-dev-comparison.svg)
 
-[共享权重 P2 七种组合](experiments/window_shift/frf/)在 test-dev 上均未同时提高两份权重的小目标 AP。三项全加相对原共享方案变化 +0.141 / −0.395 点。[十列总图](experiments/window_shift/frf/figures/comparison.svg) · [论文复现卡](docs/reproduce/frfdet/)
+[共享权重 P2 第二阶段](experiments/window_shift/frf/)在 384 张图上同训 30 轮。七种组合与纯 IBS-U 均未同时提高两份权重的 test-dev 小目标 AP。纯替换相对原共享方案变化 −0.193 / +0.185 点，总体 AP 下降 0.291 / 0.260 点。[十一列总图](experiments/window_shift/frf/figures/comparison-30.svg) · [4 轮总图](experiments/window_shift/frf/figures/comparison.svg) · [论文复现卡](docs/reproduce/frfdet/)
 
 [整图与复检共享权重](experiments/window_shift/SHARED.md)后，所需参数从 19.032 M 降到 9.600 M。VisDrone DET test-dev 两份权重逐图输出完全一致，共享版每图耗时分别变化 +0.214 / −0.497 ms。
 

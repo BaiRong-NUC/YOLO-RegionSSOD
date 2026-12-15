@@ -1,6 +1,7 @@
 """将第二阶段完整 val 上的四次检查绘制为同轴对照小图。"""
 
 import json
+from io import StringIO
 
 import matplotlib as mpl
 from matplotlib.figure import Figure
@@ -54,7 +55,11 @@ def draw(values, metric, label):
             axis.plot(MILESTONES, points, '-o', color=color, linewidth=2.4, markersize=6)
     figure.text(.05, .028, '横轴为训练轮次    ·    1  IBS-D 下采样      2  双线性插值 + IBS-U      3  SFRCFMul 融合',
                 fontsize=13, color='#14364f')
-    figure.savefig(FIGURES / f'val-{metric}.svg', metadata={'Date': None})
+    # 清理 Matplotlib 在路径坐标行尾添加的空格。
+    svg = StringIO()
+    figure.savefig(svg, format='svg', metadata={'Date': None})
+    lines = [line.rstrip() for line in svg.getvalue().splitlines()]
+    (FIGURES / f'val-{metric}.svg').write_text('\n'.join(lines) + '\n', encoding='utf8', newline='\n')
 
 
 if __name__ == '__main__':
